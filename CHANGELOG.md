@@ -2,6 +2,14 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.4.1] - 2026-12-23
+
+### Neu
+- Hörproben lassen sich auf einer Box deiner Wahl anspielen, in Probe, Baustein, Werkstatt, Anlass und bei den Rollen
+
+### Geändert
+- Ausprobieren am Anlass spricht auch dann, wenn die Pause seit der letzten Ansage noch läuft
+
 ## [0.4.0] - 2026-12-23
 
 ### Neu

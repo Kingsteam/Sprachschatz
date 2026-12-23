@@ -169,17 +169,29 @@ async def ws_einlesen(hass: HomeAssistant, kern: Kern, msg: dict) -> dict[str, A
         vol.Optional("sprechweise", default=""): str,
         vol.Optional("tempo", default=1): vol.All(vol.Coerce(float), vol.Range(0.5, 2)),
         vol.Optional("tiefer", default=0): vol.All(vol.Coerce(int), vol.Range(0, TIEFER_MAX)),
+        vol.Optional("ziel", default=""): str,
     },
 )
 async def ws_hoeren(hass: HomeAssistant, kern: Kern, msg: dict) -> str:
-    """Ansage im Browser anhören, genau so, wie die Box sie spräche."""
+    """Hörprobe: mit `ziel` gleich auf der Box, sonst die Adresse für den Browser."""
     from homeassistant.components import media_source
     from homeassistant.components.media_player import async_process_play_media_url
 
     ton = await kern.async_ton(msg["text"], msg["tts"], msg["sprache"], kern.optionen(msg), msg["tiefer"])
+    if msg["ziel"]:
+        await kern.async_vorspielen(msg["ziel"], ton)
+        return ""
     if media_source.is_media_source_id(ton):
         ton = (await media_source.async_resolve_media(hass, ton, None)).url
     return async_process_play_media_url(hass, ton, allow_relative_url=True)
+
+
+@befehl("ausprobieren", {vol.Required("anlass_id"): str, vol.Optional("ziel", default=""): str})
+async def ws_ausprobieren(hass: HomeAssistant, kern: Kern, msg: dict) -> dict[str, Any]:
+    """Der Anlass wie im Alltag, nur ohne die Pause seit der letzten Ansage."""
+    anlass = await kern.lauf(kern.db.anlass, msg["anlass_id"])
+    tun = kern.async_fragen if anlass and anlass["antworten"] else kern.async_sprechen
+    return await tun(msg["anlass_id"], {}, None, msg["ziel"] or None, ohne_pause=True)
 
 
 @befehl("ausgeben")

@@ -41,12 +41,19 @@ class SprachschatzPanel extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this.weg = [{ seite: "anlaesse" }];
     this.d = null;
+    this.ort = localStorage.getItem("sprachschatz-ort") || "";
     this.shadowRoot.addEventListener("click", (e) => {
       const el = e.target.closest("[data-a]");
       if (el && !el.disabled) this.tu(el.dataset.a, el.dataset, el);
     });
     this.shadowRoot.addEventListener("input", (e) => {
       if (e.target.dataset.live) this.vorschau();
+    });
+    this.shadowRoot.addEventListener("change", (e) => {
+      if (!e.target.classList.contains("wo")) return;
+      this.ort = e.target.value;
+      localStorage.setItem("sprachschatz-ort", this.ort);
+      for (const x of this.shadowRoot.querySelectorAll(".wo")) x.value = this.ort;
     });
     this.shadowRoot.addEventListener("focusin", (e) => {
       if (e.target.classList.contains("rs")) this.stimmenListe(e.target);
@@ -166,6 +173,11 @@ class SprachschatzPanel extends HTMLElement {
     if (gewaehlt && !liste.some((x) => (Array.isArray(x) ? x[0] : x) === gewaehlt)) liste = [...liste, [gewaehlt, `${gewaehlt} (gerade nicht da)`]];
     return `<select id="${id}" ${extra}>${liste.map((x) => { const [v, t] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(v)}" ${v === gewaehlt ? "selected" : ""}>${esc(t)}</option>`; }).join("")}</select>`;
   }
+  // Auswahl, wo eine Hörprobe erklingt. `leer` benennt die Vorgabe ohne Box
+  wo(leer) {
+    const boxen = this.entitaeten(["assist_satellite"]).map(([e, n]) => [e, n.replace(/ Assist[- ]Satellit(e)?$/i, "")]);
+    return `<label>Wo anspielen${this.auswahl("", [["", leer], ...boxen], this.ort, 'class="wo"')}</label>`;
+  }
   entitaeten(domains) { return Object.keys(this._hass.states).filter((e) => domains.includes(e.split(".")[0])).sort().map((e) => [e, this._hass.states[e].attributes.friendly_name || e]); }
   feld(id) { return this.shadowRoot.getElementById(id); }
   bedingungen(liste) {
@@ -217,7 +229,7 @@ class SprachschatzPanel extends HTMLElement {
     const entwuerfe = a.faecher.reduce((n, x) => n + (x.zahlen.entwurf || 0), 0);
     const f = a.faecher.map((x, i) => `<button class="k" data-a="fach" data-id="${esc(x.id)}"><div class="r"><b>${i + 1} ${esc(x.name)}</b><span class="p ${x.pflicht ? "" : "o"}">${x.pflicht ? "Pflicht" : x.chance < 100 ? `Chance ${Math.round(x.chance)} %` : "wenn möglich"}</span></div><div class="s">${x.zahlen.freigegeben || 0} freigegeben, ${x.zahlen.entwurf || 0} Entwürfe${x.bedingungen.length ? " · nur wenn " + esc(x.bedingungen.map((b) => this.satz(b)).join(", ")) : ""}</div></button>`).join("");
     const ruhe = a.ruhe.map((b) => `<span class="p">${esc(b.name || this.satz(b))}</span>`).join(" ") || '<span class="s">nie</span>';
-    return [a.name, a.aktiv ? "aktiv" : "aus", `${a.beschreibung ? `<p class="s">${esc(a.beschreibung)}</p>` : ""}${f}<div class="zeile"><button class="b" data-a="probe" data-id="${esc(a.id)}">Probe</button><button class="b o" data-a="fachNeu" data-id="${esc(a.id)}">Fach hinzufügen</button></div>${entwuerfe ? `<div class="zeile"><button class="b go" data-a="alleFrei" data-id="${esc(a.id)}">Alle Entwürfe freigeben</button></div>` : ""}<h2>Schweigen bei</h2><p>${ruhe}</p>${a.fuer_andere ? '<p class="s">Hören andere: Private Werte bleiben gesperrt.</p>' : ""}${a.antworten.length ? `<h2>Mögliche Antworten</h2><p>${a.antworten.map((x) => `<span class="p o">${esc(x.id)}</span>`).join(" ")}</p>` : ""}<h2>An der Box ausprobieren</h2><p class="s">Spricht wirklich, mit freigegebenen Sätzen, in deinem Raum: ${esc(this.boxName())}.</p>${o.box ? `<div class="k">${o.box}</div>` : ""}<div class="zeile"><button class="b" data-a="anDieBox" data-id="${esc(a.id)}">${a.antworten.length ? "Frage stellen" : "Jetzt sprechen"}</button></div><div class="zeile"><button class="b o" data-a="anlassAendern" data-id="${esc(a.id)}">Anlass ändern</button><button class="b o" data-a="schalten" data-id="${esc(a.id)}">${a.aktiv ? "Ausschalten" : "Einschalten"}</button></div>`];
+    return [a.name, a.aktiv ? "aktiv" : "aus", `${a.beschreibung ? `<p class="s">${esc(a.beschreibung)}</p>` : ""}${f}<div class="zeile"><button class="b" data-a="probe" data-id="${esc(a.id)}">Probe</button><button class="b o" data-a="fachNeu" data-id="${esc(a.id)}">Fach hinzufügen</button></div>${entwuerfe ? `<div class="zeile"><button class="b go" data-a="alleFrei" data-id="${esc(a.id)}">Alle Entwürfe freigeben</button></div>` : ""}<h2>Schweigen bei</h2><p>${ruhe}</p>${a.fuer_andere ? '<p class="s">Hören andere: Private Werte bleiben gesperrt.</p>' : ""}${a.antworten.length ? `<h2>Mögliche Antworten</h2><p>${a.antworten.map((x) => `<span class="p o">${esc(x.id)}</span>`).join(" ")}</p>` : ""}<h2>An der Box ausprobieren</h2><p class="s">Spricht wirklich, mit freigegebenen Sätzen.</p>${this.wo(`in deinem Raum: ${this.boxName()}`)}${o.box ? `<div class="k">${o.box}</div>` : ""}<div class="zeile"><button class="b" data-a="anDieBox" data-id="${esc(a.id)}">${a.antworten.length ? "Frage stellen" : "Jetzt sprechen"}</button></div><div class="zeile"><button class="b o" data-a="anlassAendern" data-id="${esc(a.id)}">Anlass ändern</button><button class="b o" data-a="schalten" data-id="${esc(a.id)}">${a.aktiv ? "Ausschalten" : "Einschalten"}</button></div>`];
   }
   s_anlassForm(o) {
     const a = o.id ? this.anlass(o.id) : { name: "", beschreibung: "", sprache: "de", tts: "", stimme: "", ruhe: [], pause_min: 0, fuer_andere: false, antworten: [], nachfrage: "" };
@@ -245,14 +257,14 @@ class SprachschatzPanel extends HTMLElement {
     const rollen = [["", "Haus"], ...this.d.einstellungen.rollen.map((r) => [r.id, r.name])];
     if (b.rolle && !rollen.some(([r]) => r === b.rolle)) rollen.push([b.rolle, b.rolle]);
     const fremd = !this.fach(b.fach_id).a.sprache.startsWith("de");
-    return ["Baustein", this.fach(b.fach_id).f.name, `<label for="text">Text</label><textarea id="text" data-live="1">${esc(b.text)}</textarea><div class="k" id="vor" style="line-height:1.6"></div><label for="notiz">${fremd ? "Übersetzung auf Deutsch" : "Notiz"}</label><input id="notiz" value="${esc(b.notiz)}"><details><summary style="min-height:40px;cursor:pointer">Wert einfügen</summary>${knoepfe}</details><h2>Nur sagen, wenn</h2>${this.bedingungen(b.bedingungen)}<label for="ton">Ton</label><input id="ton" value="${esc(b.ton)}" placeholder="zum Beispiel frech"><label for="rolle">Wer spricht</label>${this.auswahl("rolle", rollen, b.rolle)}<label for="gewicht">Wie oft</label>${this.auswahl("gewicht", [["0.5", "selten"], ["1", "normal"], ["2", "oft"], ["4", "sehr oft"], ...([0.5, 1, 2, 4].includes(b.gewicht) ? [] : [[String(b.gewicht), `Gewicht ${b.gewicht}`]])], String(b.gewicht))}<label for="zustand">Zustand</label>${this.auswahl("zustand", [["freigegeben", "Freigegeben"], ["entwurf", "Entwurf"], ["abgelehnt", "Abgelehnt"]], b.zustand)}<div class="zeile"><button class="b o" data-a="hoerText">Anhören</button><button class="b go" data-a="bausteinSpeichern">Speichern</button></div>`];
+    return ["Baustein", this.fach(b.fach_id).f.name, `<label for="text">Text</label><textarea id="text" data-live="1">${esc(b.text)}</textarea><div class="k" id="vor" style="line-height:1.6"></div><label for="notiz">${fremd ? "Übersetzung auf Deutsch" : "Notiz"}</label><input id="notiz" value="${esc(b.notiz)}"><details><summary style="min-height:40px;cursor:pointer">Wert einfügen</summary>${knoepfe}</details><h2>Nur sagen, wenn</h2>${this.bedingungen(b.bedingungen)}<label for="ton">Ton</label><input id="ton" value="${esc(b.ton)}" placeholder="zum Beispiel frech"><label for="rolle">Wer spricht</label>${this.auswahl("rolle", rollen, b.rolle)}<label for="gewicht">Wie oft</label>${this.auswahl("gewicht", [["0.5", "selten"], ["1", "normal"], ["2", "oft"], ["4", "sehr oft"], ...([0.5, 1, 2, 4].includes(b.gewicht) ? [] : [[String(b.gewicht), `Gewicht ${b.gewicht}`]])], String(b.gewicht))}<label for="zustand">Zustand</label>${this.auswahl("zustand", [["freigegeben", "Freigegeben"], ["entwurf", "Entwurf"], ["abgelehnt", "Abgelehnt"]], b.zustand)}${this.wo("auf diesem Gerät")}<div class="zeile"><button class="b o" data-a="hoerText">Anhören</button><button class="b go" data-a="bausteinSpeichern">Speichern</button></div>`];
   }
   s_werkstatt(o) {
     const paket = `<h2>Paket</h2><p class="s">Ein Paket ist eine Datei mit Bausteinen, zum Beispiel von Claude. Neues kommt als Entwurf herein, Vorhandenes bleibt unverändert.</p><div class="zeile"><button class="b o" data-a="paketLaden">Paket einlesen</button><button class="b o" data-a="paketHolen">Alles sichern</button></div>`;
     const b = o.liste[0];
     if (!b) return ["Werkstatt", "nichts offen", `<div class="k"><b>Alles durchgesehen</b><p class="s">Es wartet kein Entwurf auf dich.</p></div>${paket}`];
     const { a, f } = this.fach(b.fach_id);
-    return ["Werkstatt", `noch ${o.liste.length}`, `<p class="s">${esc(a.name)} · ${esc(f.name)}${b.ton ? " · " + esc(b.ton) : ""}${b.rolle ? " · Rolle " + esc(b.rolle) : ""}</p><div class="k"><div class="big">${this.bunt(b.text)}</div>${this.deutsch(b.notiz)}${b.bedingungen.length ? `<p>${b.bedingungen.map((x) => `<span class="p o">nur wenn ${esc(this.satz(x))}</span>`).join(" ")}</p>` : ""}</div>${b.text.includes("{") ? `<div class="k"><div class="s">So klingt es</div>${esc(this.mitWerten(b.text, o.jetzt))}${this.nurBeispiel(b.text, o.jetzt)}</div>` : ""}<div class="zeile"><button class="b o" data-a="hoer" data-n="${esc(a.id)}" data-r="${esc(b.rolle)}" data-t="${esc(this.mitWerten(b.text, o.jetzt))}">Anhören</button><button class="b o" data-a="baustein" data-id="${b.id}">Ändern</button></div><div class="zeile"><button class="b no" data-a="urteil" data-id="${b.id}" data-z="abgelehnt">Weg damit</button><button class="b go" data-a="urteil" data-id="${b.id}" data-z="freigegeben">Behalten</button></div>${paket}`];
+    return ["Werkstatt", `noch ${o.liste.length}`, `<p class="s">${esc(a.name)} · ${esc(f.name)}${b.ton ? " · " + esc(b.ton) : ""}${b.rolle ? " · Rolle " + esc(b.rolle) : ""}</p><div class="k"><div class="big">${this.bunt(b.text)}</div>${this.deutsch(b.notiz)}${b.bedingungen.length ? `<p>${b.bedingungen.map((x) => `<span class="p o">nur wenn ${esc(this.satz(x))}</span>`).join(" ")}</p>` : ""}</div>${b.text.includes("{") ? `<div class="k"><div class="s">So klingt es</div>${esc(this.mitWerten(b.text, o.jetzt))}${this.nurBeispiel(b.text, o.jetzt)}</div>` : ""}${this.wo("auf diesem Gerät")}<div class="zeile"><button class="b o" data-a="hoer" data-n="${esc(a.id)}" data-r="${esc(b.rolle)}" data-t="${esc(this.mitWerten(b.text, o.jetzt))}">Anhören</button><button class="b o" data-a="baustein" data-id="${b.id}">Ändern</button></div><div class="zeile"><button class="b no" data-a="urteil" data-id="${b.id}" data-z="abgelehnt">Weg damit</button><button class="b go" data-a="urteil" data-id="${b.id}" data-z="freigegeben">Behalten</button></div>${paket}`];
   }
   s_werte(o) {
     const karten = this.d.werte.map((w) => {
@@ -286,7 +298,7 @@ class SprachschatzPanel extends HTMLElement {
         : `<input id="${id}" ${d} value="${esc(v)}" placeholder="${w.umwandler === "dauer" ? "wie jetzt, sonst Minuten" : "wie jetzt"}">`;
       return `<label for="${id}">${esc(w.titel || w.name)}</label>${feld}`;
     }).join("");
-    return ["Probe", a.name, `<label for="jetzt">Stell dir vor, es ist</label><input id="jetzt" type="datetime-local" value="${esc(o.jetzt)}"><label for="prolle">Wer spricht</label>${this.auswahl("prolle", rollen, o.rolle)}<label class="h"><input type="checkbox" id="entwuerfe" ${o.entwuerfe ? "checked" : ""}>Auch Entwürfe mitnehmen</label><details ${o.offen ? "open" : ""} id="mehr"><summary style="min-height:40px;padding-top:10px;cursor:pointer">Andere Werte annehmen</summary>${zeilen}</details><div class="zeile"><button class="b" data-a="wuerfeln">${e ? "Neu würfeln" : "Ansage bauen"}</button><button class="b o" data-a="beispiel">Beispielwerte</button>${e?.text ? `<button class="b o" data-a="hoer" data-n="${esc(a.id)}" data-r="${esc(o.rolle)}" data-t="${esc(e.text)}">Anhören</button>` : ""}</div>${teile}${weg ? `<details><summary style="min-height:40px;cursor:pointer">Was nicht infrage kam</summary><ul>${weg}</ul></details>` : ""}`];
+    return ["Probe", a.name, `<label for="jetzt">Stell dir vor, es ist</label><input id="jetzt" type="datetime-local" value="${esc(o.jetzt)}"><label for="prolle">Wer spricht</label>${this.auswahl("prolle", rollen, o.rolle)}<label class="h"><input type="checkbox" id="entwuerfe" ${o.entwuerfe ? "checked" : ""}>Auch Entwürfe mitnehmen</label><details ${o.offen ? "open" : ""} id="mehr"><summary style="min-height:40px;padding-top:10px;cursor:pointer">Andere Werte annehmen</summary>${zeilen}</details>${this.wo("auf diesem Gerät")}<div class="zeile"><button class="b" data-a="wuerfeln">${e ? "Neu würfeln" : "Ansage bauen"}</button><button class="b o" data-a="beispiel">Beispielwerte</button>${e?.text ? `<button class="b o" data-a="hoer" data-n="${esc(a.id)}" data-r="${esc(o.rolle)}" data-t="${esc(e.text)}">Anhören</button>` : ""}</div>${teile}${weg ? `<details><summary style="min-height:40px;cursor:pointer">Was nicht infrage kam</summary><ul>${weg}</ul></details>` : ""}`];
   }
   s_einstellungen() {
     const e = this.d.einstellungen;
@@ -297,7 +309,7 @@ class SprachschatzPanel extends HTMLElement {
 
   rolleForm(r) {
     const w = r.wenn || { wert: "", soll: "on" };
-    return `<div class="k rolle" data-id="${esc(r.id)}"><label>Name<input class="rn" value="${esc(r.name)}"></label><label>Sprachausgabe${this.auswahl("", [["", "wie das Haus"], ...this.entitaeten(["tts"])], r.tts || "", 'class="rt"')}</label><label>Stimme<input class="rs" list="stimmen" value="${esc(r.stimme)}" placeholder="antippen, dann erscheint die Liste"></label><label>Sprechweise (kann nicht jede Sprachausgabe)<textarea class="ri" maxlength="1500" placeholder="zum Beispiel: tief, gemächlich, trockener Humor">${esc(r.sprechweise || "")}</textarea></label><label>Tempo (1 ist normal)<input class="rt2" type="number" min="0.5" max="2" step="0.05" value="${esc(String(r.tempo ?? 1))}"></label><label>Stimme tiefer machen, in Prozent<input class="rh" type="number" min="0" max="20" step="1" value="${esc(String(r.tiefer ?? 0))}"></label><label>Aussprache${this.auswahl("", [["", "wie der Anlass"], ["de", "Deutsch"], ["en-GB", "Englisch, britisch"], ["hr-HR", "Kroatisch"]], r.sprache || "", 'class="rl"')}</label><label>Spricht, solange dieser Wert „ja“ ist${this.auswahl("", [["", "nur auf Befehl"], ...this.d.werte.map((x) => [x.name, x.titel || x.name])], w.wert, 'class="rw"')}</label><label class="h"><input type="checkbox" class="ra" ${r.fuer_andere ? "checked" : ""}>Spricht vor Gästen: nichts Privates sagen</label><div class="zeile"><button class="b o" data-a="rolleHoeren">Stimme anhören</button><button class="b o" data-a="rolleWeg">Rolle entfernen</button></div></div>`;
+    return `<div class="k rolle" data-id="${esc(r.id)}"><label>Name<input class="rn" value="${esc(r.name)}"></label><label>Sprachausgabe${this.auswahl("", [["", "wie das Haus"], ...this.entitaeten(["tts"])], r.tts || "", 'class="rt"')}</label><label>Stimme<input class="rs" list="stimmen" value="${esc(r.stimme)}" placeholder="antippen, dann erscheint die Liste"></label><label>Sprechweise (kann nicht jede Sprachausgabe)<textarea class="ri" maxlength="1500" placeholder="zum Beispiel: tief, gemächlich, trockener Humor">${esc(r.sprechweise || "")}</textarea></label><label>Tempo (1 ist normal)<input class="rt2" type="number" min="0.5" max="2" step="0.05" value="${esc(String(r.tempo ?? 1))}"></label><label>Stimme tiefer machen, in Prozent<input class="rh" type="number" min="0" max="20" step="1" value="${esc(String(r.tiefer ?? 0))}"></label><label>Aussprache${this.auswahl("", [["", "wie der Anlass"], ["de", "Deutsch"], ["en-GB", "Englisch, britisch"], ["hr-HR", "Kroatisch"]], r.sprache || "", 'class="rl"')}</label><label>Spricht, solange dieser Wert „ja“ ist${this.auswahl("", [["", "nur auf Befehl"], ...this.d.werte.map((x) => [x.name, x.titel || x.name])], w.wert, 'class="rw"')}</label><label class="h"><input type="checkbox" class="ra" ${r.fuer_andere ? "checked" : ""}>Spricht vor Gästen: nichts Privates sagen</label>${this.wo("auf diesem Gerät")}<div class="zeile"><button class="b o" data-a="rolleHoeren">Stimme anhören</button><button class="b o" data-a="rolleWeg">Rolle entfernen</button></div></div>`;
   }
 
   // --- Vorschau und Ton ---
@@ -332,8 +344,8 @@ class SprachschatzPanel extends HTMLElement {
     return this.spiele({ ...e, sprache: rolle?.sprache || a?.sprache || "de" }, t);
   }
   async spiele({ tts, stimme, sprechweise, tempo, tiefer, sprache }, text) {
-    const pfad = await this.ws("hoeren", { tts, text, sprache: sprache || "de", stimme: stimme || "", sprechweise: sprechweise || "", tempo: tempo || 1, tiefer: tiefer || 0 });
-    await new Audio(pfad).play();
+    const pfad = await this.ws("hoeren", { tts, text, sprache: sprache || "de", stimme: stimme || "", sprechweise: sprechweise || "", tempo: tempo || 1, tiefer: tiefer || 0, ziel: this.ort });
+    if (pfad) await new Audio(pfad).play();
   }
   async a_hoerText() { return this.a_hoer({ n: this.fach(this.o.b.fach_id).a.id, r: this.feld("rolle").value, t: this.mitWerten(this.feld("text").value, await this.ws("werte_jetzt")) }); }
 
@@ -410,7 +422,7 @@ class SprachschatzPanel extends HTMLElement {
     el.disabled = true;
     el.textContent = frage ? "Die Box fragt und hört zu …" : "Die Box spricht …";
     try {
-      const { response: r } = await this._hass.callService("sprachschatz", frage ? "fragen" : "sprechen", { anlass: id }, undefined, false, true);
+      const r = await this.ws("ausprobieren", { anlass_id: id, ziel: this.ort });
       const worte = { stille: "Ich habe nichts gehört.", unklar: `Gehört: „${esc(r.satz)}“, das passt zu keiner Antwort.`, keine: "" };
       o.box = r.gesprochen ? `Gesagt: „${esc(r.text)}“${frage ? `<br><b>${worte[r.antwort] ?? `Antwort: ${esc(r.antwort)} (gehört: „${esc(r.satz)}“)`}</b>` : ""}` : `Nicht gesprochen: ${esc(this.grund(r.grund))}`;
     } finally {

@@ -30,7 +30,7 @@ from .const import (
     VORSCHAU_STUNDEN,
     WARTEN_BOX_S,
 )
-from .db import Datenbank
+from .db import Datenbank, Ungueltig
 from .nachrichten import gesperrt, lies_feed, sprechbar
 from .ton import async_tiefer_anbieten
 
@@ -187,6 +187,7 @@ class Kern:
         jetzt: datetime | None = None,
         probe: bool = False,
         entwuerfe: bool = False,
+        ohne_pause: bool = False,
     ) -> tuple[Ansage, dict[str, Any], dict[str, Any] | None]:
         """Ansage, Anlass und aktive Rolle. In der Probe zählen Schweigen und Pause nicht."""
         gefunden = await self.lauf(self.db.fuer_ansage, anlass_id, entwuerfe)
@@ -197,6 +198,8 @@ class Kern:
                 translation_placeholders={"anlass": anlass_id},
             )
         anlass, bausteine = gefunden
+        if ohne_pause:
+            anlass = anlass | {"pause_min": 0}
         einst = await self.lauf(self.db.einstellungen)
         jetzt = jetzt or dt_util.now()
 
@@ -250,10 +253,15 @@ class Kern:
         return self._antwort(ansage, anlass, aktiv, "")
 
     async def async_sprechen(
-        self, anlass_id: str, zusatz: dict[str, Any], rolle: str | None, ziel: str | None
+        self,
+        anlass_id: str,
+        zusatz: dict[str, Any],
+        rolle: str | None,
+        ziel: str | None,
+        ohne_pause: bool = False,
     ) -> dict[str, Any]:
         async with self._sperren.setdefault(anlass_id, asyncio.Lock()):
-            ansage, anlass, aktiv = await self.async_baue(anlass_id, zusatz, rolle)
+            ansage, anlass, aktiv = await self.async_baue(anlass_id, zusatz, rolle, ohne_pause=ohne_pause)
             einst = await self.lauf(self.db.einstellungen)
             ziel = ziel or self._box(einst)
             if ansage.text and not ziel:
@@ -269,11 +277,16 @@ class Kern:
         return self._antwort(ansage, anlass, aktiv, ziel or "")
 
     async def async_fragen(
-        self, anlass_id: str, zusatz: dict[str, Any], rolle: str | None, ziel: str | None
+        self,
+        anlass_id: str,
+        zusatz: dict[str, Any],
+        rolle: str | None,
+        ziel: str | None,
+        ohne_pause: bool = False,
     ) -> dict[str, Any]:
         """Frage stellen und Antwort abwarten. Schweigen, Unklares und Fehler sind nie ein Ja."""
         async with self._sperren.setdefault(anlass_id, asyncio.Lock()):
-            ansage, anlass, aktiv = await self.async_baue(anlass_id, zusatz, rolle)
+            ansage, anlass, aktiv = await self.async_baue(anlass_id, zusatz, rolle, ohne_pause=ohne_pause)
             einst = await self.lauf(self.db.einstellungen)
             ziel = ziel or self._box(einst)
             antwort, satz = "keine", ""
@@ -354,6 +367,20 @@ class Kern:
         """Die Box im Raum der Person, sonst die Standard-Box."""
         raum = self.hass.states.get(einst["raum_quelle"]) if einst["raum_quelle"] else None
         return einst["boxen"].get(raum.state if raum else "", "") or einst["standard_box"]
+
+    async def async_vorspielen(self, ziel: str, media_id: str) -> None:
+        """Eine Hörprobe auf einer bestimmten Box. Ohne Ruhe, Pause und Verlauf: Jemand hat es angetippt."""
+        if not ziel.startswith("assist_satellite."):
+            raise Ungueltig("Anspielen geht nur auf einer Box")
+        if not await self._async_warte_auf_box(ziel):
+            raise Ungueltig("Die Box ist gerade nicht erreichbar oder besetzt")
+        await self.hass.services.async_call(
+            "assist_satellite",
+            "announce",
+            {"media_id": media_id, "preannounce": False},
+            target={"entity_id": ziel},
+            blocking=True,
+        )
 
     async def _async_warte_auf_box(self, ziel: str) -> bool:
         """Nicht in ein laufendes Gespräch sprechen."""

@@ -145,3 +145,41 @@ async def test_grenzen(hass, kern):
     for falsch in ({"tempo": 3}, {"tempo": "schnell"}, {"tiefer": 50}, {"tiefer": -1}, {"tiefer": True}):
         with pytest.raises(Ungueltig, match="Tempo"):
             kern.db.einstellen({"rollen": [TIEF | falsch]})
+
+
+async def test_probe_auf_gewaehlter_box(hass, kern, aufnahme, hass_ws_client):
+    box = async_mock_service(hass, "assist_satellite", "announce")
+    ws = await hass_ws_client(hass)
+
+    async def hoeren(ziel):
+        await ws.send_json_auto_id(
+            {"type": f"{DOMAIN}/hoeren", "text": "Hallo", "tts": "tts.b", "tiefer": 7, "ziel": ziel}
+        )
+        return await ws.receive_json()
+
+    assert "erreichbar" in (await hoeren(BOX))["error"]["message"]
+    assert "nur auf einer Box" in (await hoeren("media_player.a"))["error"]["message"]
+    hass.states.async_set(BOX, "idle")
+    assert (await hoeren(BOX))["success"]
+    assert len(box) == 1 and box[0].data["entity_id"] == BOX
+    assert box[0].data["media_id"].startswith(f"/api/{DOMAIN}/ton/")
+    assert not kern.db.verlauf()
+
+
+async def test_ausprobieren_trotz_pause(hass, kern, hass_ws_client):
+    box = async_mock_service(hass, "assist_satellite", "announce")
+    hass.states.async_set(BOX, "idle")
+    kern.db.speichern("anlass", {"id": "heimkommen", "pause_min": 60})
+    ws = await hass_ws_client(hass)
+    for _ in range(2):
+        await ws.send_json_auto_id({"type": f"{DOMAIN}/ausprobieren", "anlass_id": "heimkommen", "ziel": BOX})
+        assert (await ws.receive_json())["result"]["gesprochen"]
+    assert len(box) == 2
+    # im Alltag gilt die Pause weiter
+    r = await hass.services.async_call(
+        DOMAIN, "sprechen", {"anlass": "heimkommen", "ziel": BOX}, blocking=True, return_response=True
+    )
+    assert not r["gesprochen"] and len(box) == 2
+    hass.states.async_set("input_boolean.gaeste", "on")
+    await ws.send_json_auto_id({"type": f"{DOMAIN}/ausprobieren", "anlass_id": "heimkommen", "ziel": BOX})
+    assert (await ws.receive_json())["result"]["grund"] == "Ruhe: gaeste"
