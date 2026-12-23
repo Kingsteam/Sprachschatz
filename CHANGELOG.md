@@ -2,6 +2,12 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.5.1] - 2026-12-23
+
+### Behoben
+- Eine Antwort, die mit „Nein“ anfängt, gilt auch in freien Worten als Nein
+- Vor der Nachfrage wartet Sprachschatz kurz, damit die Box die zweite Antwort sicher hört
+
 ## [0.5.0] - 2026-12-23
 
 ### Neu

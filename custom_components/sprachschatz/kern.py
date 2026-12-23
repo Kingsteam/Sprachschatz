@@ -16,7 +16,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
-from .auswahl import PLATZHALTER, Ansage, Wert, baue, trifft_zu, zeitwerte
+from .auswahl import PLATZHALTER, Ansage, Wert, baue, klares_nein, trifft_zu, zeitwerte
 from .const import (
     DOMAIN,
     FEED_ALT_STUNDEN,
@@ -39,6 +39,7 @@ from .ton import async_tiefer_anbieten
 _LOGGER = logging.getLogger(__name__)
 
 ZEITEN = {"uhrzeit", "ab_wann", "datum", "wochentag", "tageszeit"}  # Umwandler, die eine Uhrzeit erwarten
+NACHFRAGE_PAUSE_S = 1.0  # so lange braucht eine Box, bis sie mit dem Zuhören fertig ist
 NASS = {"rainy", "pouring", "lightning-rainy", "snowy-rainy", "hail", "snowy"}
 
 
@@ -325,6 +326,7 @@ class Kern:
                 try:
                     antwort, satz = await self._async_frage(ziel, ansage.text, anlass, aktiv, einst)
                     if antwort == "unklar" and anlass["nachfrage"]:
+                        await asyncio.sleep(NACHFRAGE_PAUSE_S)
                         antwort, satz = await self._async_frage(
                             ziel, anlass["nachfrage"], anlass, aktiv, einst
                         )
@@ -361,7 +363,9 @@ class Kern:
                 return "stille", ""
             raise
         satz = str((r or {}).get("sentence") or "").strip()
-        return (str((r or {}).get("id") or "unklar") if satz else "stille"), satz
+        if not satz:
+            return "stille", ""
+        return str((r or {}).get("id") or klares_nein(satz, anlass["antworten"]) or "unklar"), satz
 
     async def _async_merken(self, ansage: Ansage, anlass_id: str, ziel: str) -> None:
         await self.lauf(

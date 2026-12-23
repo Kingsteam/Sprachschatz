@@ -142,6 +142,14 @@ def fuelle(text: str, werte: dict[str, Wert]) -> list[dict[str, str]]:
     return stuecke
 
 
+def klares_nein(satz: str, antworten: list[dict[str, Any]]) -> str | None:
+    """Ein Satz, der mit Nein anfängt, ist ein Nein, auch in freien Worten. Ein Ja wird nie erraten."""
+    worte = re.findall(r"\w+", satz.lower())
+    if not worte or worte[0] not in ("nein", "nö", "nee"):
+        return None
+    return next((a["id"] for a in antworten if "nein" in (s.strip().lower() for s in a["saetze"])), None)
+
+
 def pruefe_antworten(antworten: Any) -> str | None:
     """Antworten einer Frage: Liste von {id, saetze}."""
     if not isinstance(antworten, list):

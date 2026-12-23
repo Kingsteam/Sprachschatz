@@ -214,10 +214,13 @@ async def test_frage_ja(hass, kern, frage):
         ([{"id": None, "sentence": "Jein"}, {"id": "nein", "sentence": "Nein"}], "nein", 2),
         ([{"id": None, "sentence": "Jein"}, {"id": None, "sentence": "Hm"}], "unklar", 2),
         ([HomeAssistantError("Box ist kaputt")], "keine", 1),
+        ([{"id": None, "sentence": "Nein, bitte nicht andrehen."}], "nein", 1),
+        ([{"id": None, "sentence": "Ja, aber nicht jetzt"}, {"id": None, "sentence": "Ja eh"}], "unklar", 2),
     ],
 )
 async def test_frage_ohne_klares_ja(hass, kern, frage, monkeypatch, folge, antwort, mal):
     monkeypatch.setattr("custom_components.sprachschatz.kern.FRAGE_S", 0.05)
+    monkeypatch.setattr("custom_components.sprachschatz.kern.NACHFRAGE_PAUSE_S", 0)
     gestellt = frage(*folge)
     r = await rufe(hass, "fragen", "kaffee")
     assert r["antwort"] == antwort and len(gestellt) == mal
