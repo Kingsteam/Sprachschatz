@@ -2,12 +2,12 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
-## [0.1.1] - unveröffentlicht
+## [0.1.1] - 2026-12-23
 
 ### Neu
 - Eigene Sprache und Stimme je Anlass, Notiz oder Übersetzung je Baustein
 
-## [0.1.0] - unveröffentlicht
+## [0.1.0] - 2026-12-23
 
 ### Neu
 - Datenbank mit Anlässen, Fächern, Bausteinen und Werten
