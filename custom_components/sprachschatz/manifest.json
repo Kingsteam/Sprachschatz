@@ -4,6 +4,9 @@
   "after_dependencies": [
     "assist_satellite",
     "calendar",
+    "ffmpeg",
+    "media_player",
+    "media_source",
     "recorder",
     "tts",
     "weather"
@@ -21,5 +24,5 @@
   "issue_tracker": "https://github.com/Kingsteam/Sprachschatz/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.3.1"
+  "version": "0.4.0"
 }

@@ -43,3 +43,7 @@ EINSTELLUNGEN = {
     "rollen": [],
     "sperrwoerter": SPERRWOERTER,
 }
+
+TON_S = 20  # so lange darf das Umrechnen dauern
+TON_MERKEN = 20  # so viele Aufnahmen bleiben abrufbar
+TIEFER_MAX = 20  # Prozent, darüber klingt es unnatürlich

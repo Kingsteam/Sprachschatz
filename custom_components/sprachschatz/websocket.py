@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
-from .const import DOMAIN
+from .const import DOMAIN, TIEFER_MAX
 from .db import SPALTEN, WERT_ARTEN, Ungueltig
 from .dienste import kern_von
 from .kern import Kern
@@ -157,6 +157,29 @@ async def ws_einlesen(hass: HomeAssistant, kern: Kern, msg: dict) -> dict[str, A
         return await kern.lauf(kern.db.einlesen, msg["paket"])
     except (KeyError, TypeError, AttributeError) as err:
         raise Ungueltig(f"Das Paket ist unvollständig: {err}") from err
+
+
+@befehl(
+    "hoeren",
+    {
+        vol.Required("text"): str,
+        vol.Required("tts"): str,
+        vol.Optional("sprache", default="de"): str,
+        vol.Optional("stimme", default=""): str,
+        vol.Optional("sprechweise", default=""): str,
+        vol.Optional("tempo", default=1): vol.All(vol.Coerce(float), vol.Range(0.5, 2)),
+        vol.Optional("tiefer", default=0): vol.All(vol.Coerce(int), vol.Range(0, TIEFER_MAX)),
+    },
+)
+async def ws_hoeren(hass: HomeAssistant, kern: Kern, msg: dict) -> str:
+    """Ansage im Browser anhören, genau so, wie die Box sie spräche."""
+    from homeassistant.components import media_source
+    from homeassistant.components.media_player import async_process_play_media_url
+
+    ton = await kern.async_ton(msg["text"], msg["tts"], msg["sprache"], kern.optionen(msg), msg["tiefer"])
+    if media_source.is_media_source_id(ton):
+        ton = (await media_source.async_resolve_media(hass, ton, None)).url
+    return async_process_play_media_url(hass, ton, allow_relative_url=True)
 
 
 @befehl("ausgeben")

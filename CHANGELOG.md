@@ -2,10 +2,11 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
-## [0.3.1] - 2026-12-23
+## [0.4.0] - 2026-12-23
 
 ### Neu
 - Sprechweise je Rolle: ein kurzer Regiehinweis für Tonlage, Tempo und Akzent, wenn die Sprachausgabe das kann
+- Tempo je Rolle, und eine Stimme lässt sich um bis zu 20 Prozent tiefer machen
 
 ## [0.3.0] - 2026-12-23
 

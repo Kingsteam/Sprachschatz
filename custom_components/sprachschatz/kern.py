@@ -32,6 +32,7 @@ from .const import (
 )
 from .db import Datenbank
 from .nachrichten import gesperrt, lies_feed, sprechbar
+from .ton import async_tiefer_anbieten
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -306,7 +307,7 @@ class Kern:
         einst: dict[str, Any],
     ) -> tuple[str, str]:
         daten: dict[str, Any] = {"entity_id": ziel, "preannounce": False}
-        if media_id := self._media_id(text, anlass, rolle, einst):
+        if media_id := await self._async_media_id(text, anlass, rolle, einst):
             daten["question_media_id"] = media_id
         else:
             daten["question"] = text
@@ -382,41 +383,67 @@ class Kern:
             stop()
 
     @staticmethod
+    def optionen(von: dict[str, Any]) -> dict[str, Any]:
+        """Was die Sprachausgabe über Stimme, Sprechweise und Tempo wissen soll."""
+        optionen: dict[str, Any] = {"voice": von["stimme"]} if von.get("stimme") else {}
+        if von.get("sprechweise"):
+            optionen["instructions"] = von["sprechweise"]
+        if von.get("tempo", 1) != 1:
+            optionen["playback_speed"] = von["tempo"]
+        return optionen
+
+    @staticmethod
     def _stimme(
         anlass: dict[str, Any], rolle: dict[str, Any] | None, einst: dict[str, Any]
     ) -> tuple[str, str, dict[str, Any], bool]:
         """Sprachausgabe, Sprache, Optionen, und ob sie vom Haus abweicht. Rolle vor Anlass vor Haus."""
         von = next((x for x in (rolle, anlass) if x and x.get("tts")), einst)
         sprache = (rolle or {}).get("sprache") or anlass["sprache"]
-        optionen = {"voice": von["stimme"]} if von.get("stimme") else {}
-        if von.get("sprechweise"):
-            optionen["instructions"] = von["sprechweise"]
+        optionen = Kern.optionen(von)
         return von.get("tts", ""), sprache, optionen, von is not einst or sprache != "de"
 
-    def _media_id(
+    async def _async_media_id(
         self, text: str, anlass: dict[str, Any], rolle: dict[str, Any] | None, einst: dict[str, Any]
     ) -> str:
         """Ton in eigener Stimme für eine Box, leer = die Box spricht mit ihrer Stimme."""
         engine, sprache, optionen, eigen = self._stimme(anlass, rolle, einst)
         if not engine or not eigen:
             return ""
+        return await self.async_ton(text, engine, sprache, optionen, self._tiefer(rolle))
+
+    @staticmethod
+    def _tiefer(rolle: dict[str, Any] | None) -> int:
+        return rolle.get("tiefer", 0) if rolle and rolle.get("tts") else 0
+
+    async def async_ton(
+        self, text: str, engine: str, sprache: str, optionen: dict[str, Any], tiefer: int
+    ) -> str:
+        """Medien-Kennung oder Pfad der fertigen Ansage."""
         # erst hier laden: tts bringt Zusatzpakete mit, die nicht jeder braucht
         from homeassistant.components import tts
 
-        return tts.generate_media_source_id(
+        media_id = tts.generate_media_source_id(
             self.hass, text, engine=engine, language=sprache, options=self._passend(engine, optionen)
         )
+        if not tiefer:
+            return media_id
+        try:
+            return await async_tiefer_anbieten(self.hass, media_id, tiefer)
+        except (HomeAssistantError, OSError, TimeoutError, ValueError) as err:
+            _LOGGER.warning("Ansage bleibt in normaler Tonhöhe: %s", err)
+            return media_id
 
     def _passend(self, engine: str, optionen: dict[str, Any]) -> dict[str, Any]:
-        """Kennt die Sprachausgabe keine Sprechweise, lieber ohne sie sprechen als gar nicht."""
-        if "instructions" not in optionen:
+        """Kennt die Sprachausgabe Sprechweise oder Tempo nicht, lieber ohne sprechen als gar nicht."""
+        if not (extra := {"instructions", "playback_speed"} & optionen.keys()):
             return optionen
         from homeassistant.components import tts
 
         instanz = tts.get_engine_instance(self.hass, engine) if tts.DATA_COMPONENT in self.hass.data else None
-        if instanz is None or "instructions" in (instanz.supported_options or []):
+        if instanz is None:
             return optionen
-        return {k: v for k, v in optionen.items() if k != "instructions"}
+        fremd = extra - set(instanz.supported_options or [])
+        return {k: v for k, v in optionen.items() if k not in fremd}
 
     async def _async_ausgeben(
         self,
@@ -429,7 +456,7 @@ class Kern:
         engine, sprache, optionen, _ = self._stimme(anlass, rolle, einst)
         if ziel.startswith("assist_satellite."):
             daten: dict[str, Any] = {"preannounce": False}
-            if media_id := self._media_id(text, anlass, rolle, einst):
+            if media_id := await self._async_media_id(text, anlass, rolle, einst):
                 daten["media_id"] = media_id
             else:
                 daten["message"] = text  # Stimme der Box
@@ -439,6 +466,13 @@ class Kern:
             return
         if not engine:
             raise HomeAssistantError("Für Lautsprecher fehlt die Stimme in den Einstellungen")
+        if tiefer := self._tiefer(rolle):
+            ton = await self.async_ton(text, engine, sprache, optionen, tiefer)
+            daten = {"media_content_id": ton, "media_content_type": "music", "announce": True}
+            await self.hass.services.async_call(
+                "media_player", "play_media", daten, target={"entity_id": ziel}, blocking=True
+            )
+            return
         daten = {"media_player_entity_id": ziel, "message": text, "language": sprache}
         if optionen:
             daten["options"] = self._passend(engine, optionen)

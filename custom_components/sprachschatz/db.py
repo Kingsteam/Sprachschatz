@@ -11,7 +11,7 @@ from threading import RLock
 from typing import Any
 
 from .auswahl import PLATZHALTER, norm, pruefe_antworten, pruefe_bedingung, pruefe_text, zeitwerte
-from .const import EINSTELLUNGEN, HERKUNFT, MAX_IMPORT, SPERRE_TAGE, VERLAUF_TAGE, ZUSTAENDE
+from .const import EINSTELLUNGEN, HERKUNFT, MAX_IMPORT, SPERRE_TAGE, TIEFER_MAX, VERLAUF_TAGE, ZUSTAENDE
 from .sprache import UMWANDLER
 
 SCHEMA_VERSION = 2
@@ -124,6 +124,10 @@ SPALTEN: dict[str, tuple[str, dict[str, Any]]] = {
 
 class Ungueltig(ValueError):
     """Eingabe passt nicht; die Meldung ist für Menschen."""
+
+
+def _zahl(x: Any, von: float, bis: float) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and von <= x <= bis
 
 
 def _lies(zeile: sqlite3.Row) -> dict[str, Any]:
@@ -357,6 +361,8 @@ class Datenbank:
                 raise Ungueltig("Jede Rolle braucht id und name")
             if not isinstance(r.get("sprechweise", ""), str) or len(r.get("sprechweise", "")) > 1500:
                 raise Ungueltig(f"Rolle {r['name']}: Die Sprechweise ist ein Text mit höchstens 1500 Zeichen")
+            if not _zahl(r.get("tempo", 1), 0.5, 2) or not _zahl(r.get("tiefer", 0), 0, TIEFER_MAX):
+                raise Ungueltig(f"Rolle {r['name']}: Tempo geht von 0,5 bis 2, tiefer von 0 bis {TIEFER_MAX}")
             if r.get("wenn") and (fehler := pruefe_bedingung(r["wenn"])):
                 raise Ungueltig(f"Rolle {r['name']}: {fehler}")
         with self._sperre:

@@ -13,6 +13,7 @@ from .db import Datenbank, Ungueltig
 from .dienste import async_dienste_anmelden
 from .kern import Kern
 from .panel import async_panel_anmelden, panel_abmelden
+from .ton import async_ton_anmelden
 from .websocket import async_websocket_anmelden
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -23,6 +24,7 @@ type SprachschatzEntry = ConfigEntry[Kern]
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_dienste_anmelden(hass)
     async_websocket_anmelden(hass)
+    async_ton_anmelden(hass)
     return True
 
 

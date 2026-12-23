@@ -15,6 +15,7 @@ Home-Assistant-Integration: Ansagen aus einer Bibliothek von Textbausteinen, im 
 | `auswahl.py` | Bedingungen, Sieb, Würfeln, Text füllen, ohne Home Assistant |
 | `db.py` | SQLite-Datei `sprachschatz.db`, Prüfungen, Pakete, Verlauf |
 | `kern.py` | holt Werte, beachtet Ruhe und Pause, spricht über Box oder Lautsprecher |
+| `ton.py` | Ton mit ffmpeg tiefer machen und der Box unter einer unterschriebenen Adresse anbieten |
 | `nachrichten.py` | RSS und Atom lesen, Sperrwörter, ohne Home Assistant |
 | `dienste.py` | Aktionen `text`, `sprechen` und `fragen` |
 | `websocket.py` | Befehle für das Panel, nur für Administratoren |
