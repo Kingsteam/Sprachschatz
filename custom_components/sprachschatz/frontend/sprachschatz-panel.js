@@ -109,14 +109,12 @@ class SprachschatzPanel extends HTMLElement {
     return `${name} ${VERGLEICH[b.vergleich]} ${soll}`;
   }
   alleWerte() { return [...this.d.werte.map((w) => w.name), ...this.d.zeitwerte]; }
+  // Ein gespeicherter Wert, den die Liste gerade nicht kennt, bleibt wählbar und geht nicht still verloren
   auswahl(id, liste, gewaehlt, extra = "") {
+    if (gewaehlt && !liste.some((x) => (Array.isArray(x) ? x[0] : x) === gewaehlt)) liste = [...liste, [gewaehlt, `${gewaehlt} (gerade nicht da)`]];
     return `<select id="${id}" ${extra}>${liste.map((x) => { const [v, t] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(v)}" ${v === gewaehlt ? "selected" : ""}>${esc(t)}</option>`; }).join("")}</select>`;
   }
   entitaeten(domains) { return Object.keys(this._hass.states).filter((e) => domains.includes(e.split(".")[0])).sort().map((e) => [e, this._hass.states[e].attributes.friendly_name || e]); }
-  sprachen(jetzt) {
-    const l = [["de", "Deutsch"], ["hr-HR", "Kroatisch"], ["en-GB", "Englisch, britisch"]];
-    return l.some(([s]) => s === jetzt) ? l : [...l, [jetzt, jetzt]];
-  }
   feld(id) { return this.shadowRoot.getElementById(id); }
   bedingungen(liste) {
     return `<div id="beds">${liste.map((b) => this.bedZeile(b)).join("")}</div><button class="b o" data-a="bedNeu">Bedingung hinzufügen</button>`;
@@ -167,7 +165,7 @@ class SprachschatzPanel extends HTMLElement {
   }
   s_anlassForm(o) {
     const a = o.id ? this.anlass(o.id) : { name: "", beschreibung: "", sprache: "de", tts: "", stimme: "", ruhe: [], pause_min: 0 };
-    return [o.id ? "Anlass ändern" : "Neuer Anlass", "", `<label for="name">Name</label><input id="name" value="${esc(a.name)}"><label for="beschreibung">Beschreibung</label><input id="beschreibung" value="${esc(a.beschreibung)}"><label for="sprache">Sprache</label>${this.auswahl("sprache", this.sprachen(a.sprache), a.sprache)}<label for="tts">Sprachausgabe</label>${this.auswahl("tts", [["", "wie das Haus"], ...this.entitaeten(["tts"])], a.tts)}<label for="stimme">Stimme</label><input id="stimme" value="${esc(a.stimme)}"><label for="pause_min">Mindestpause in Minuten</label><input id="pause_min" type="number" min="0" value="${a.pause_min}"><h2>Schweigen, wenn eines davon zutrifft</h2>${this.bedingungen(a.ruhe)}<div class="zeile"><button class="b go" data-a="anlassSpeichern">Speichern</button></div>`];
+    return [o.id ? "Anlass ändern" : "Neuer Anlass", "", `<label for="name">Name</label><input id="name" value="${esc(a.name)}"><label for="beschreibung">Beschreibung</label><input id="beschreibung" value="${esc(a.beschreibung)}"><label for="sprache">Sprache</label>${this.auswahl("sprache", [["de", "Deutsch"], ["hr-HR", "Kroatisch"], ["en-GB", "Englisch, britisch"]], a.sprache)}<label for="tts">Sprachausgabe</label>${this.auswahl("tts", [["", "wie das Haus"], ...this.entitaeten(["tts"])], a.tts)}<label for="stimme">Stimme</label><input id="stimme" value="${esc(a.stimme)}"><label for="pause_min">Mindestpause in Minuten</label><input id="pause_min" type="number" min="0" value="${a.pause_min}"><h2>Schweigen, wenn eines davon zutrifft</h2>${this.bedingungen(a.ruhe)}<div class="zeile"><button class="b go" data-a="anlassSpeichern">Speichern</button></div>`];
   }
   s_fach(o) {
     const { a, f } = this.fach(o.fach);
