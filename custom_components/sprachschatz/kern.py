@@ -27,15 +27,18 @@ from .const import (
     MELDUNG_SPERRE_TAGE,
     MELDUNG_STUNDEN,
     TERMINE_STUNDEN,
+    VORHERSAGE,
     VORSCHAU_STUNDEN,
     WARTEN_BOX_S,
 )
 from .db import Datenbank, Ungueltig
 from .nachrichten import gesperrt, lies_feed, sprechbar
+from .sprache import BEISPIELE
 from .ton import async_tiefer_anbieten
 
 _LOGGER = logging.getLogger(__name__)
 
+ZEITEN = {"uhrzeit", "ab_wann", "datum", "wochentag", "tageszeit"}  # Umwandler, die eine Uhrzeit erwarten
 NASS = {"rainy", "pouring", "lightning-rainy", "snowy-rainy", "hail", "snowy"}
 
 
@@ -76,16 +79,25 @@ class Kern:
             return await self._async_termine([q.strip() for q in quelle.split(",") if q.strip()])
         if art == "regen":
             return await self._async_regen(quelle)
+        if art == "vorhersage":
+            return await self._async_vorhersage(quelle, d["attribut"])
         if art == "nachrichten":
             return await self._async_meldungen([q.strip() for q in quelle.split(",") if q.strip()])
         zustand = self.hass.states.get(quelle)
         if zustand is None or zustand.state == "unavailable":
             return None
         if art == "attribut":
-            return zustand.attributes.get(d["attribut"])
+            return self._ortszeit(zustand.attributes.get(d["attribut"]), d["umwandler"])
         if art == "seit":
             return (dt_util.utcnow() - zustand.last_changed).total_seconds() / 60
-        return zustand.state
+        return self._ortszeit(zustand.state, d["umwandler"])
+
+    @staticmethod
+    def _ortszeit(roh: Any, umwandler: str) -> Any:
+        """Zeitangaben mit Zeitzone (etwa der Sonnenuntergang) kommen in Weltzeit, gesprochen wird Ortszeit."""
+        if umwandler in ZEITEN and (z := dt_util.parse_datetime(str(roh))) and z.tzinfo:
+            return dt_util.as_local(z)
+        return roh
 
     async def _async_dienst(self, domain: str, dienst: str, daten: dict[str, Any], ziel: Any) -> dict:
         """Dienst mit Antwort; ein Fehler dort macht den Wert nur unbekannt."""
@@ -132,6 +144,17 @@ class Kern:
                 continue
             if (stunde.get("precipitation") or 0) > 0 or stunde.get("condition") in NASS:
                 return dt_util.as_local(zeit)
+        return None
+
+    async def _async_vorhersage(self, quelle: str, was: str) -> Any:
+        """Ein Wert aus der Tagesvorhersage für heute oder morgen."""
+        tage, feld = VORHERSAGE[was]
+        antwort = await self._async_dienst("weather", "get_forecasts", {"type": "daily"}, quelle)
+        gesucht = dt_util.now().date() + timedelta(days=tage)
+        for tag in antwort.get(quelle, {}).get("forecast", []):
+            zeit = dt_util.parse_datetime(str(tag.get("datetime")))
+            if zeit and dt_util.as_local(zeit).date() == gesucht:
+                return tag.get(feld)
         return None
 
     async def _async_feed(self, adresse: str) -> list[dict[str, Any]]:
@@ -288,7 +311,7 @@ class Kern:
         async with self._sperren.setdefault(anlass_id, asyncio.Lock()):
             ansage, anlass, aktiv = await self.async_baue(anlass_id, zusatz, rolle, ohne_pause=ohne_pause)
             einst = await self.lauf(self.db.einstellungen)
-            ziel = ziel or self._box(einst)
+            ziel = ziel or self._box(einst, hoert_zu=True)
             antwort, satz = "keine", ""
             if ansage.text and not anlass["antworten"]:
                 ansage = Ansage("", ansage.teile, "zu diesem Anlass gibt es keine Antworten")
@@ -363,15 +386,38 @@ class Kern:
             "ziel": ziel,
         }
 
-    def _box(self, einst: dict[str, Any]) -> str:
-        """Die Box im Raum der Person, sonst die Standard-Box."""
+    def _box(self, einst: dict[str, Any], hoert_zu: bool = False) -> str:
+        """Die Box im Raum der Person, sonst die Standard-Box. Ein Lautsprecher kann keine Antwort hören."""
         raum = self.hass.states.get(einst["raum_quelle"]) if einst["raum_quelle"] else None
-        return einst["boxen"].get(raum.state if raum else "", "") or einst["standard_box"]
+        box = einst["boxen"].get(raum.state if raum else "", "")
+        if hoert_zu and not box.startswith("assist_satellite."):
+            box = ""
+        return box or einst["standard_box"]
+
+    async def async_beispiele(self, anlass_id: str) -> dict[str, Any]:
+        """Fürs Ausprobieren: Beispiele für Werte, die sonst die Automation mitgibt."""
+        gefunden = await self.lauf(self.db.fuer_ansage, anlass_id, False)
+        mitgegeben = {
+            w["name"]: w["umwandler"] for w in await self.lauf(self.db.werte) if w["art"] == "mitgegeben"
+        }
+        if gefunden is None or not mitgegeben:
+            return {}
+        moeglich: dict[str, list[Any]] = {}
+        for b in (b for liste in gefunden[1].values() for b in liste):
+            for x in b["bedingungen"]:
+                if x["wert"] in mitgegeben and x["vergleich"] == "ist":
+                    soll = x["soll"]
+                    moeglich.setdefault(x["wert"], []).extend(soll if isinstance(soll, list) else [soll])
+        beispiele = {n: BEISPIELE[u] for n, u in mitgegeben.items() if u in BEISPIELE}
+        return beispiele | {n: self.zufall.choice(liste) for n, liste in moeglich.items()}
 
     async def async_vorspielen(self, ziel: str, media_id: str) -> None:
         """Eine Hörprobe auf einer bestimmten Box. Ohne Ruhe, Pause und Verlauf: Jemand hat es angetippt."""
+        if ziel.startswith("media_player."):
+            await self._async_abspielen(ziel, media_id)
+            return
         if not ziel.startswith("assist_satellite."):
-            raise Ungueltig("Anspielen geht nur auf einer Box")
+            raise Ungueltig("Anspielen geht nur auf einer Box oder einem Lautsprecher")
         if not await self._async_warte_auf_box(ziel):
             raise Ungueltig("Die Box ist gerade nicht erreichbar oder besetzt")
         await self.hass.services.async_call(
@@ -380,6 +426,12 @@ class Kern:
             {"media_id": media_id, "preannounce": False},
             target={"entity_id": ziel},
             blocking=True,
+        )
+
+    async def _async_abspielen(self, ziel: str, media_id: str) -> None:
+        daten = {"media_content_id": media_id, "media_content_type": "music", "announce": True}
+        await self.hass.services.async_call(
+            "media_player", "play_media", daten, target={"entity_id": ziel}, blocking=True
         )
 
     async def _async_warte_auf_box(self, ziel: str) -> bool:
@@ -495,10 +547,7 @@ class Kern:
             raise HomeAssistantError("Für Lautsprecher fehlt die Stimme in den Einstellungen")
         if tiefer := self._tiefer(rolle):
             ton = await self.async_ton(text, engine, sprache, optionen, tiefer)
-            daten = {"media_content_id": ton, "media_content_type": "music", "announce": True}
-            await self.hass.services.async_call(
-                "media_player", "play_media", daten, target={"entity_id": ziel}, blocking=True
-            )
+            await self._async_abspielen(ziel, ton)
             return
         daten = {"media_player_entity_id": ziel, "message": text, "language": sprache}
         if optionen:

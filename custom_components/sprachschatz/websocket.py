@@ -191,7 +191,8 @@ async def ws_ausprobieren(hass: HomeAssistant, kern: Kern, msg: dict) -> dict[st
     """Der Anlass wie im Alltag, nur ohne die Pause seit der letzten Ansage."""
     anlass = await kern.lauf(kern.db.anlass, msg["anlass_id"])
     tun = kern.async_fragen if anlass and anlass["antworten"] else kern.async_sprechen
-    return await tun(msg["anlass_id"], {}, None, msg["ziel"] or None, ohne_pause=True)
+    beispiele = await kern.async_beispiele(msg["anlass_id"])
+    return await tun(msg["anlass_id"], beispiele, None, msg["ziel"] or None, ohne_pause=True)
 
 
 @befehl("ausgeben")

@@ -158,7 +158,7 @@ async def test_probe_auf_gewaehlter_box(hass, kern, aufnahme, hass_ws_client):
         return await ws.receive_json()
 
     assert "erreichbar" in (await hoeren(BOX))["error"]["message"]
-    assert "nur auf einer Box" in (await hoeren("media_player.a"))["error"]["message"]
+    assert "nur auf einer Box" in (await hoeren("light.a"))["error"]["message"]
     hass.states.async_set(BOX, "idle")
     assert (await hoeren(BOX))["success"]
     assert len(box) == 1 and box[0].data["entity_id"] == BOX

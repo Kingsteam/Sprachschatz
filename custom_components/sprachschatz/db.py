@@ -11,7 +11,16 @@ from threading import RLock
 from typing import Any
 
 from .auswahl import PLATZHALTER, norm, pruefe_antworten, pruefe_bedingung, pruefe_text, zeitwerte
-from .const import EINSTELLUNGEN, HERKUNFT, MAX_IMPORT, SPERRE_TAGE, TIEFER_MAX, VERLAUF_TAGE, ZUSTAENDE
+from .const import (
+    EINSTELLUNGEN,
+    HERKUNFT,
+    MAX_IMPORT,
+    SPERRE_TAGE,
+    TIEFER_MAX,
+    VERLAUF_TAGE,
+    VORHERSAGE,
+    ZUSTAENDE,
+)
 from .sprache import UMWANDLER
 
 SCHEMA_VERSION = 2
@@ -57,7 +66,7 @@ CREATE TABLE IF NOT EXISTS einstellung (name TEXT PRIMARY KEY, wert TEXT NOT NUL
 """
 JSON_FELDER = {"ruhe", "bedingungen", "bausteine", "antworten"}
 BOOL_FELDER = {"aktiv", "pflicht", "gesprochen", "fuer_andere", "privat"}
-WERT_ARTEN = ("zustand", "attribut", "seit", "kalender", "regen", "nachrichten", "mitgegeben")
+WERT_ARTEN = ("zustand", "attribut", "seit", "kalender", "regen", "vorhersage", "nachrichten", "mitgegeben")
 # Was sich über die Oberfläche speichern lässt, je Tabelle mit Schlüssel
 SPALTEN: dict[str, tuple[str, dict[str, Any]]] = {
     "anlass": (
@@ -275,6 +284,8 @@ class Datenbank:
                     p.append("Die Adresse einer Nachrichtenquelle beginnt mit https://")
                 if d["umwandler"] != "meldungen":
                     p.append("Nachrichten brauchen den Umwandler „meldungen“")
+            elif d["art"] == "vorhersage" and d["attribut"] not in VORHERSAGE:
+                p.append(f"Die Vorhersage kennt nur: {', '.join(VORHERSAGE)}")
             if d["herkunft"] not in HERKUNFT:
                 p.append(f"Herkunft {d['herkunft']!r} gibt es nicht")
         elif not d["name"].strip():

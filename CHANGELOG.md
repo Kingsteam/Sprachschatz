@@ -2,6 +2,20 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.5.0] - 2026-12-23
+
+### Neu
+- Wert „Wettervorhersage für heute und morgen“: Höchst- und Tiefstwert, Wetter, Wind und Regenmenge
+- Ausprobieren setzt Beispiele für Angaben ein, die sonst die Automation mitgibt (etwa wie lange jemand weg war)
+- Hörproben auch auf Lautsprechern, die in den Einstellungen einem Raum zugeordnet sind
+
+### Geändert
+- Ist im Raum nur ein Lautsprecher, stellt die Standard-Box die Frage, denn ein Lautsprecher hört keine Antwort
+
+### Behoben
+- Zeiten aus Entitäten (etwa der Sonnenuntergang) werden in Ortszeit gesprochen
+- Kein Fehler mehr im Protokoll, wenn der Browser das Panel nach einem Update erneut lädt
+
 ## [0.4.1] - 2026-12-23
 
 ### Neu

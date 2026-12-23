@@ -31,6 +31,17 @@ SPERRWOERTER = [
 ]  # fmt: skip
 
 ZUSTAENDE = ("entwurf", "freigegeben", "abgelehnt")
+# Was die Tagesvorhersage liefert: Tag (0 heute, 1 morgen) und Feld bei Home Assistant
+VORHERSAGE = {
+    "hoch": (0, "temperature"),
+    "tief": (0, "templow"),
+    "zustand": (0, "condition"),
+    "wind": (0, "wind_speed"),
+    "regenmenge": (0, "precipitation"),
+    "morgen_hoch": (1, "temperature"),
+    "morgen_tief": (1, "templow"),
+    "morgen_zustand": (1, "condition"),
+}
 HERKUNFT = ("haus", "homebrain", "kalender", "nachrichten", "zeit")
 
 # Einstellungen mit Vorgaben. Hausspezifisches kommt nur über die Oberfläche hinein.
