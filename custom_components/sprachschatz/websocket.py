@@ -17,7 +17,7 @@ from .const import DOMAIN
 from .db import SPALTEN, WERT_ARTEN, Ungueltig
 from .dienste import kern_von
 from .kern import Kern
-from .sprache import UMWANDLER, NichtSprechbar, sprich
+from .sprache import UMWANDLER, WETTER, NichtSprechbar, beispiel, sprich
 
 type Handler = Callable[[HomeAssistant, Kern, dict[str, Any]], Awaitable[Any]]
 BEFEHLE: list[Any] = []
@@ -63,6 +63,7 @@ async def ws_alles(hass: HomeAssistant, kern: Kern, msg: dict) -> dict[str, Any]
         "einstellungen": await kern.lauf(kern.db.einstellungen),
         "umwandler": {k: list(formen) for k, (_, formen) in UMWANDLER.items()},
         "wert_arten": list(WERT_ARTEN),
+        "wetter": WETTER,
     }
 
 
@@ -81,6 +82,11 @@ async def ws_loeschen(hass: HomeAssistant, kern: Kern, msg: dict) -> bool:
     return await kern.lauf(kern.db.loeschen, msg["art"], msg["kennung"])
 
 
+@befehl("freigeben", {vol.Required("anlass_id"): str, vol.Optional("rolle", default=""): str})
+async def ws_freigeben(hass: HomeAssistant, kern: Kern, msg: dict) -> int:
+    return await kern.lauf(kern.db.freigeben, msg["anlass_id"], msg["rolle"])
+
+
 @befehl("einstellen", {vol.Required("daten"): dict})
 async def ws_einstellen(hass: HomeAssistant, kern: Kern, msg: dict) -> dict[str, Any]:
     return await kern.lauf(kern.db.einstellen, msg["daten"])
@@ -93,6 +99,7 @@ async def ws_einstellen(hass: HomeAssistant, kern: Kern, msg: dict) -> dict[str,
         vol.Optional("werte", default=dict): dict,
         vol.Optional("jetzt"): str,
         vol.Optional("rolle", default=""): str,
+        vol.Optional("entwuerfe", default=False): bool,
     },
 )
 async def ws_probe(hass: HomeAssistant, kern: Kern, msg: dict) -> dict[str, Any]:
@@ -104,7 +111,9 @@ async def ws_probe(hass: HomeAssistant, kern: Kern, msg: dict) -> dict[str, Any]
             raise Ungueltig("Der Zeitpunkt ist ungültig") from err
         if jetzt.tzinfo is None:
             jetzt = jetzt.replace(tzinfo=dt_util.get_default_time_zone())
-    ansage, _, _ = await kern.async_baue(msg["anlass_id"], msg["werte"], msg["rolle"], jetzt, probe=True)
+    ansage, _, _ = await kern.async_baue(
+        msg["anlass_id"], msg["werte"], msg["rolle"], jetzt, probe=True, entwuerfe=msg["entwuerfe"]
+    )
     return {"text": ansage.text, "grund": ansage.grund, "teile": [vars(t) for t in ansage.teile]}
 
 
@@ -114,12 +123,17 @@ async def ws_werte_jetzt(hass: HomeAssistant, kern: Kern, msg: dict) -> dict[str
     ergebnis = {}
     for name, w in (await kern.async_werte()).items():
         formen = {}
+        beispiele = {form: beispiel(w.umwandler, form) for form in UMWANDLER[w.umwandler][1]}
         for form in UMWANDLER[w.umwandler][1]:
             try:
                 formen[form] = sprich(w.umwandler, w.roh, form)
             except NichtSprechbar as err:
                 formen[form] = f"({err})"
-        ergebnis[name] = {"roh": None if w.roh is None else str(w.roh)[:200], "formen": formen}
+        ergebnis[name] = {
+            "roh": None if w.roh is None else str(w.roh)[:200],
+            "formen": formen,
+            "beispiel": beispiele,
+        }
     return ergebnis
 
 

@@ -254,6 +254,29 @@ UMWANDLER: dict[str, tuple[Callable[[Any, str], str], tuple[str, ...]]] = {
 }
 
 
+# Damit ein Satz auch dann gezeigt werden kann, wenn der Wert gerade fehlt
+BEISPIELE: dict[str, Any] = {
+    "zahl": 3,
+    "grad": 4,
+    "dauer": 90,
+    "uhrzeit": "2026-01-07T09:30:00",
+    "ab_wann": "2026-01-07T15:00:00",
+    "datum": "2026-01-07T09:30:00",
+    "wochentag": "2026-01-07T09:30:00",
+    "tageszeit": "2026-01-07T09:30:00",
+    "wetter": "rainy",
+    "termine": [
+        {"titel": "Zahnarzt", "beginn": "2026-01-07T09:30:00", "ganztags": False},
+        {"titel": "Einkaufen", "beginn": "2026-01-07T17:00:00", "ganztags": False},
+    ],
+}
+
+
+def beispiel(umwandler: str, form: str = "") -> str:
+    """Wie der Platzhalter klingen könnte."""
+    return sprich(umwandler, BEISPIELE[umwandler], form) if umwandler in BEISPIELE else "Beispiel"
+
+
 def sprich(umwandler: str, wert: Any, form: str = "") -> str:
     """Rohwert sprechbar machen. Wirft NichtSprechbar, wenn das nicht geht."""
     if wert is None or wert in ("unknown", "unavailable", ""):

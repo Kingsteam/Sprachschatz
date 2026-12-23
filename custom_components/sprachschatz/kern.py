@@ -116,9 +116,10 @@ class Kern:
         rolle: str | None = None,
         jetzt: datetime | None = None,
         probe: bool = False,
+        entwuerfe: bool = False,
     ) -> tuple[Ansage, dict[str, Any], dict[str, Any] | None]:
         """Ansage, Anlass und aktive Rolle. In der Probe zählen Schweigen und Pause nicht."""
-        gefunden = await self.lauf(self.db.fuer_ansage, anlass_id)
+        gefunden = await self.lauf(self.db.fuer_ansage, anlass_id, entwuerfe)
         if gefunden is None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -146,7 +147,9 @@ class Kern:
 
         if not probe and (grund := await self._async_schweigen(anlass, werte, jetzt, aktiv)):
             return Ansage("", [], grund), anlass, aktiv
-        ansage = baue(anlass["faecher"], bausteine, werte, jetzt, self.zufall, aktiv["id"] if aktiv else "")
+        ansage = baue(
+            anlass["faecher"], bausteine, werte, jetzt, self.zufall, aktiv["id"] if aktiv else "", entwuerfe
+        )
         return ansage, anlass, aktiv
 
     async def _async_schweigen(

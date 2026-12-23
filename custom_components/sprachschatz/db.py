@@ -194,13 +194,12 @@ class Datenbank:
             sql, werte = sql + " AND zustand=?", [*werte, zustand]
         return self._alle(sql + " ORDER BY fach_id, id", werte)
 
-    def fuer_ansage(self, anlass_id: str) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]] | None:
+    def fuer_ansage(
+        self, anlass_id: str, entwuerfe: bool = False
+    ) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]] | None:
         a = self.anlass(anlass_id)
-        return (
-            None
-            if a is None
-            else (a, {f["id"]: self.bausteine(f["id"], "freigegeben") for f in a["faecher"]})
-        )
+        zustand = None if entwuerfe else "freigegeben"
+        return None if a is None else (a, {f["id"]: self.bausteine(f["id"], zustand) for f in a["faecher"]})
 
     def werte(self) -> list[dict[str, Any]]:
         return self._alle("SELECT * FROM wert ORDER BY herkunft, name")
@@ -318,6 +317,17 @@ class Datenbank:
             )
             self._db.commit()
         return self.einstellungen()
+
+    def freigeben(self, anlass_id: str, rolle: str = "") -> int:
+        """Alle Entwürfe eines Anlasses für eine Rolle freigeben. Abgelehntes bleibt abgelehnt."""
+        with self._sperre:
+            n = self._db.execute(
+                "UPDATE baustein SET zustand='freigegeben' WHERE zustand='entwurf' AND rolle=?"
+                " AND fach_id IN (SELECT id FROM fach WHERE anlass_id=?)",
+                (rolle, anlass_id),
+            ).rowcount
+            self._db.commit()
+            return n
 
     def bewerten(self, baustein_id: int, urteil: str) -> None:
         """„mehr“ verdoppelt das Gewicht, „weniger“ halbiert es, „nie“ lehnt den Baustein ab."""

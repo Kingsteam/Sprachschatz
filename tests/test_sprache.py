@@ -112,3 +112,11 @@ def test_termine():
 def test_fehlende_werte_werden_nie_gesprochen(wert):
     with pytest.raises(NichtSprechbar):
         sprich("grad", wert)
+
+
+def test_beispiele_fuer_jede_form():
+    from custom_components.sprachschatz.sprache import UMWANDLER, beispiel
+
+    for name, (_, formen) in UMWANDLER.items():
+        for form in formen:
+            assert beispiel(name, form)

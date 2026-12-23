@@ -3,6 +3,9 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const VERGLEICH = { ist: "ist", ist_nicht: "ist nicht", ueber: "über", unter: "unter", zwischen: "zwischen", vorhanden: "ist vorhanden", fehlt: "fehlt" };
 const HERKUNFT = { haus: "H", homebrain: "B", kalender: "K", nachrichten: "N", zeit: "Z" };
 const PLATZ = /\{([a-z0-9_]+)(?::([a-z0-9_]+))?\}/g;
+// Wetter in Bedingungen: ein Wort steht für alle passenden Zustände
+const LAGEN = { Regen: ["rainy", "pouring", "lightning-rainy", "snowy-rainy"], Schnee: ["snowy"], Sonne: ["sunny"], Wolken: ["cloudy", "partlycloudy"], Nebel: ["fog"], Gewitter: ["lightning", "lightning-rainy"], Wind: ["windy", "windy-variant"] };
+const gleich = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 const zeit = (iso) => (iso ? new Date(iso).toLocaleString("de-AT", { weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }) : "noch nie");
 const kennung = (s) => s.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 
@@ -104,9 +107,53 @@ class SprachschatzPanel extends HTMLElement {
   satz(b) {
     const name = this.wert(b.wert)?.titel || b.wert[0].toUpperCase() + b.wert.slice(1);
     if (b.vergleich === "vorhanden" || b.vergleich === "fehlt") return `${name} ${VERGLEICH[b.vergleich]}`;
+    if (["ist", "ist_nicht"].includes(b.vergleich) && this.istWetter(b.wert)) return `${name} ${VERGLEICH[b.vergleich]} ${this.sollWort(b).replaceAll("; ", " oder ")}`;
     if (b.soll === "on" || b.soll === "off") return `${name}: ${(b.soll === "on") === (b.vergleich === "ist") ? "ja" : "nein"}`;
     const soll = Array.isArray(b.soll) ? b.soll.join(b.vergleich === "zwischen" ? " und " : " oder ") : b.soll;
     return `${name} ${VERGLEICH[b.vergleich]} ${soll}`;
+  }
+  istWetter(name) { return this.wert(name)?.umwandler === "wetter"; }
+  // gespeicherter Vergleichswert -> was im Feld steht, und zurück
+  sollWort(b) {
+    const l = Array.isArray(b.soll) ? b.soll : [b.soll ?? ""];
+    if (this.istWetter(b.wert)) return Object.keys(LAGEN).find((k) => gleich(LAGEN[k], l)) || l.map((x) => this.d.wetter[x] || x).join("; ");
+    return l.map((x) => ({ on: "ja", off: "nein" })[x] || x).join("; ");
+  }
+  sollCode(name, teile) {
+    if (!this.istWetter(name)) return teile.map((x) => ({ ja: "on", nein: "off" })[x.toLowerCase()] || x);
+    return [...new Set(teile.flatMap((x) => {
+      const k = x.toLowerCase();
+      const lage = Object.keys(LAGEN).find((l) => l.toLowerCase() === k);
+      if (lage) return LAGEN[lage];
+      const code = Object.keys(this.d.wetter).find((c) => c === k || this.d.wetter[c] === k);
+      if (!code) throw new Error(`Das Wetter „${x}“ kenne ich nicht. Möglich sind: ${Object.keys(LAGEN).join(", ")}, ${Object.values(this.d.wetter).join(", ")}`);
+      return [code];
+    }))];
+  }
+  titel(name) { return this.wert(name)?.titel || name[0].toUpperCase() + name.slice(1); }
+  // Technische Gründe in Klartext
+  grund(g) {
+    const m = /^Bedingung „(.+)“ passt nicht$/.exec(g);
+    if (m) return `Passt gerade nicht: ${this.titel(m[1])}`;
+    const f = /^„(.+)“ fehlt$/.exec(g);
+    return f ? `Dafür fehlt gerade: ${this.titel(f[1])}` : g;
+  }
+  // Was ein Wert gerade liefert
+  jetztText(w, j) {
+    if (w.art === "mitgegeben") return "Kommt erst mit der Ansage, zum Beispiel vom Heimkommen";
+    const quellen = w.quelle.split(",").map((x) => x.trim()).filter(Boolean);
+    const weg = quellen.filter((q) => !this._hass.states[q]);
+    if (weg.length) return `Diese Entität gibt es nicht: ${weg.join(", ")}`;
+    if (w.art === "kalender") {
+      if (j.roh === null) return "Der Kalender antwortet gerade nicht";
+      if (j.roh === "[]") return "Heute steht nichts im Kalender";
+    }
+    if (w.art === "regen" && j.roh === null) return "Kein Regen oder Schnee in Sicht";
+    if (j.roh === null) return "Diese Entität liefert gerade nichts";
+    if (j.roh === "on" || j.roh === "off") return j.roh === "on" ? "ja" : "nein";
+    const formen = Object.entries(j.formen);
+    const gut = formen.filter(([, x]) => !x.startsWith("("));
+    return (gut.length ? gut : formen).map(([f, t]) => `${f ? f + ": " : ""}„${t}“`).join(" · ");
   }
   alleWerte() { return [...this.d.werte.map((w) => w.name), ...this.d.zeitwerte]; }
   // Ein gespeicherter Wert, den die Liste gerade nicht kennt, bleibt wählbar und geht nicht still verloren
@@ -120,8 +167,8 @@ class SprachschatzPanel extends HTMLElement {
     return `<div id="beds">${liste.map((b) => this.bedZeile(b)).join("")}</div><button class="b o" data-a="bedNeu">Bedingung hinzufügen</button>`;
   }
   bedZeile(b) {
-    const soll = Array.isArray(b.soll) ? b.soll.join("; ") : (b.soll ?? "");
-    return `<div class="bed" data-extra="${esc(JSON.stringify({ name: b.name, ausser_rolle: b.ausser_rolle }))}">${this.auswahl("", this.alleWerte(), b.wert, 'class="bw" aria-label="Wert"')}${this.auswahl("", Object.entries(VERGLEICH), b.vergleich, 'class="bv" aria-label="Vergleich"')}<input class="bs" value="${esc(soll)}" placeholder="Wert, mehrere mit ;" aria-label="Vergleichswert"><button class="b o" data-a="bedWeg">Entfernen</button></div>`;
+    const soll = this.sollWort(b);
+    return `<div class="bed" data-extra="${esc(JSON.stringify({ name: b.name, ausser_rolle: b.ausser_rolle }))}">${this.auswahl("", this.alleWerte(), b.wert, 'class="bw" aria-label="Wert"')}${this.auswahl("", Object.entries(VERGLEICH), b.vergleich, 'class="bv" aria-label="Vergleich"')}<input class="bs" value="${esc(soll)}" placeholder="ja, Regen, 20 … mehrere mit ;" aria-label="Vergleichswert"><button class="b o" data-a="bedWeg">Entfernen</button></div>`;
   }
   liesBedingungen() {
     return [...this.shadowRoot.querySelectorAll(".bed")].map((z) => {
@@ -129,7 +176,10 @@ class SprachschatzPanel extends HTMLElement {
       const roh = z.querySelector(".bs").value.trim();
       const teile = roh.split(";").map((s) => s.trim()).filter(Boolean);
       const b = { ...JSON.parse(z.dataset.extra), wert: z.querySelector(".bw").value, vergleich };
-      if (vergleich !== "vorhanden" && vergleich !== "fehlt") b.soll = teile.length > 1 ? teile : roh;
+      if (vergleich !== "vorhanden" && vergleich !== "fehlt") {
+        const l = this.sollCode(b.wert, teile);
+        b.soll = l.length > 1 ? l : (l[0] ?? "");
+      }
       return b;
     });
   }
@@ -159,9 +209,10 @@ class SprachschatzPanel extends HTMLElement {
   }
   s_anlass(o) {
     const a = this.anlass(o.id);
+    const entwuerfe = a.faecher.reduce((n, x) => n + (x.zahlen.entwurf || 0), 0);
     const f = a.faecher.map((x, i) => `<button class="k" data-a="fach" data-id="${esc(x.id)}"><div class="r"><b>${i + 1} ${esc(x.name)}</b><span class="p ${x.pflicht ? "" : "o"}">${x.pflicht ? "Pflicht" : x.chance < 100 ? `Chance ${Math.round(x.chance)} %` : "wenn möglich"}</span></div><div class="s">${x.zahlen.freigegeben || 0} freigegeben, ${x.zahlen.entwurf || 0} Entwürfe${x.bedingungen.length ? " · nur wenn " + esc(x.bedingungen.map((b) => this.satz(b)).join(", ")) : ""}</div></button>`).join("");
     const ruhe = a.ruhe.map((b) => `<span class="p">${esc(b.name || this.satz(b))}</span>`).join(" ") || '<span class="s">nie</span>';
-    return [a.name, a.aktiv ? "aktiv" : "aus", `${a.beschreibung ? `<p class="s">${esc(a.beschreibung)}</p>` : ""}${f}<div class="zeile"><button class="b" data-a="probe" data-id="${esc(a.id)}">Probe</button><button class="b o" data-a="fachNeu" data-id="${esc(a.id)}">Fach hinzufügen</button></div><h2>Schweigen bei</h2><p>${ruhe}</p><div class="zeile"><button class="b o" data-a="anlassAendern" data-id="${esc(a.id)}">Anlass ändern</button><button class="b o" data-a="schalten" data-id="${esc(a.id)}">${a.aktiv ? "Ausschalten" : "Einschalten"}</button></div>`];
+    return [a.name, a.aktiv ? "aktiv" : "aus", `${a.beschreibung ? `<p class="s">${esc(a.beschreibung)}</p>` : ""}${f}<div class="zeile"><button class="b" data-a="probe" data-id="${esc(a.id)}">Probe</button><button class="b o" data-a="fachNeu" data-id="${esc(a.id)}">Fach hinzufügen</button></div>${entwuerfe ? `<div class="zeile"><button class="b go" data-a="alleFrei" data-id="${esc(a.id)}">Alle Entwürfe freigeben</button></div>` : ""}<h2>Schweigen bei</h2><p>${ruhe}</p><div class="zeile"><button class="b o" data-a="anlassAendern" data-id="${esc(a.id)}">Anlass ändern</button><button class="b o" data-a="schalten" data-id="${esc(a.id)}">${a.aktiv ? "Ausschalten" : "Einschalten"}</button></div>`];
   }
   s_anlassForm(o) {
     const a = o.id ? this.anlass(o.id) : { name: "", beschreibung: "", sprache: "de", tts: "", stimme: "", ruhe: [], pause_min: 0 };
@@ -195,12 +246,12 @@ class SprachschatzPanel extends HTMLElement {
     const b = o.liste[0];
     if (!b) return ["Werkstatt", "nichts offen", `<div class="k"><b>Alles durchgesehen</b><p class="s">Es wartet kein Entwurf auf dich.</p></div>${paket}`];
     const { a, f } = this.fach(b.fach_id);
-    return ["Werkstatt", `noch ${o.liste.length}`, `<p class="s">${esc(a.name)} · ${esc(f.name)}${b.ton ? " · " + esc(b.ton) : ""}${b.rolle ? " · Rolle " + esc(b.rolle) : ""}</p><div class="k"><div class="big">${this.bunt(b.text)}</div>${b.notiz ? `<p class="s">Auf Deutsch: „${esc(b.notiz)}“</p>` : ""}${b.bedingungen.length ? `<p>${b.bedingungen.map((x) => `<span class="p o">nur wenn ${esc(this.satz(x))}</span>`).join(" ")}</p>` : ""}</div>${b.text.includes("{") ? `<div class="k"><div class="s">Mit den Werten von jetzt</div>${esc(this.mitWerten(b.text, o.jetzt))}</div>` : ""}<div class="zeile"><button class="b o" data-a="hoer" data-n="${esc(a.id)}" data-r="${esc(b.rolle)}" data-t="${esc(this.mitWerten(b.text, o.jetzt))}">Anhören</button><button class="b o" data-a="baustein" data-id="${b.id}">Ändern</button></div><div class="zeile"><button class="b no" data-a="urteil" data-id="${b.id}" data-z="abgelehnt">Weg damit</button><button class="b go" data-a="urteil" data-id="${b.id}" data-z="freigegeben">Behalten</button></div>${paket}`];
+    return ["Werkstatt", `noch ${o.liste.length}`, `<p class="s">${esc(a.name)} · ${esc(f.name)}${b.ton ? " · " + esc(b.ton) : ""}${b.rolle ? " · Rolle " + esc(b.rolle) : ""}</p><div class="k"><div class="big">${this.bunt(b.text)}</div>${b.notiz ? `<p class="s">Auf Deutsch: „${esc(b.notiz)}“</p>` : ""}${b.bedingungen.length ? `<p>${b.bedingungen.map((x) => `<span class="p o">nur wenn ${esc(this.satz(x))}</span>`).join(" ")}</p>` : ""}</div>${b.text.includes("{") ? `<div class="k"><div class="s">So klingt es</div>${esc(this.mitWerten(b.text, o.jetzt))}${this.nurBeispiel(b.text, o.jetzt)}</div>` : ""}<div class="zeile"><button class="b o" data-a="hoer" data-n="${esc(a.id)}" data-r="${esc(b.rolle)}" data-t="${esc(this.mitWerten(b.text, o.jetzt))}">Anhören</button><button class="b o" data-a="baustein" data-id="${b.id}">Ändern</button></div><div class="zeile"><button class="b no" data-a="urteil" data-id="${b.id}" data-z="abgelehnt">Weg damit</button><button class="b go" data-a="urteil" data-id="${b.id}" data-z="freigegeben">Behalten</button></div>${paket}`];
   }
   s_werte(o) {
     const karten = this.d.werte.map((w) => {
       const j = o.jetzt[w.name];
-      return `<button class="k" data-a="wertForm" data-n="${esc(w.name)}"><div class="r"><b><span class="v ${HERKUNFT[w.herkunft]}">${esc(w.name)}</span></b><span class="s">${esc(w.titel)}</span></div><div class="s">${w.art === "mitgegeben" ? "Kommt von der Automation" : Object.values(j.formen).every((x) => x.startsWith("(")) ? "gerade nicht verfügbar" : Object.entries(j.formen).filter(([, x]) => !x.startsWith("(")).map(([f, t]) => `${f ? esc(f) + ": " : ""}„${esc(t)}“`).join(" · ")}</div></button>`;
+      return `<button class="k" data-a="wertForm" data-n="${esc(w.name)}"><div class="r"><b><span class="v ${HERKUNFT[w.herkunft]}">${esc(w.name)}</span></b><span class="s">${esc(w.titel)}</span></div><div class="s">${esc(this.jetztText(w, j))}</div></button>`;
     }).join("");
     return ["Werte", `${this.d.werte.length} eingerichtet`, `<p class="s">So klingen die Platzhalter gerade jetzt. Uhrzeit, Wochentag, Datum und Tageszeit gibt es immer.</p>${karten}<div class="zeile"><button class="b" data-a="wertForm" data-n="">Neuer Wert</button></div>`];
   }
@@ -217,10 +268,19 @@ class SprachschatzPanel extends HTMLElement {
     const a = this.anlass(o.id);
     const rollen = [["", "Haus"], ...this.d.einstellungen.rollen.map((r) => [r.id, r.name])];
     const e = o.ergebnis;
-    const teile = e ? e.teile.map((t) => `<div class="k"><div class="s">${esc(t.name)}</div>${t.text ? `<div style="line-height:1.6">${this.stuecke(t.stuecke)}</div>` : `<div class="s">${esc(t.grund)}</div>`}</div>`).join("") : "";
-    const weg = e ? e.teile.flatMap((t) => t.kandidaten.filter((k) => k.grund).map((k) => `<li>${this.bunt(k.text)}<br><span class="s">${esc(k.grund)}</span></li>`)).join("") : "";
-    const zeilen = this.d.werte.filter((w) => !["kalender", "regen"].includes(w.art)).map((w) => `<label for="w_${w.name}">${esc(w.titel || w.name)}</label><input id="w_${w.name}" data-wert="${w.name}" value="${esc(o.werte[w.name] ?? "")}" placeholder="wie jetzt">`).join("");
-    return ["Probe", a.name, `<label for="jetzt">Stell dir vor, es ist</label><input id="jetzt" type="datetime-local" value="${esc(o.jetzt)}"><label for="prolle">Wer spricht</label>${this.auswahl("prolle", rollen, o.rolle)}<details ${o.offen ? "open" : ""} id="mehr"><summary style="min-height:40px;padding-top:10px;cursor:pointer">Andere Werte annehmen</summary>${zeilen}</details><div class="zeile"><button class="b" data-a="wuerfeln">${e ? "Neu würfeln" : "Ansage bauen"}</button>${e?.text ? `<button class="b o" data-a="hoer" data-n="${esc(a.id)}" data-r="${esc(o.rolle)}" data-t="${esc(e.text)}">Anhören</button>` : ""}</div>${teile}${weg ? `<details><summary style="min-height:40px;cursor:pointer">Was nicht infrage kam</summary><ul>${weg}</ul></details>` : ""}`];
+    const teile = e ? e.teile.map((t) => `<div class="k"><div class="s">${esc(t.name)}</div>${t.text ? `<div style="line-height:1.6">${this.stuecke(t.stuecke)}</div>` : `<div class="s">${esc(this.grund(t.grund))}</div>`}${t.grund === "Notsatz" ? '<div class="s">Notsatz, weil kein anderer Satz freigegeben ist oder passt</div>' : ""}</div>`).join("") : "";
+    const weg = e ? e.teile.flatMap((t) => t.kandidaten.filter((k) => k.grund).map((k) => `<li>${this.bunt(k.text)}<br><span class="s">${esc(this.grund(k.grund))}</span></li>`)).join("") : "";
+    const zeilen = this.d.werte.map((w) => {
+      const id = `w_${w.name}`, v = o.werte[w.name] ?? "", d = `data-wert="${esc(w.name)}"`;
+      const roh = o.jetztWerte?.[w.name]?.roh;
+      const feld = w.art === "kalender" ? `<textarea id="${id}" ${d} placeholder="wie jetzt, sonst eine Zeile je Termin: 9:30 Zahnarzt">${esc(v)}</textarea>`
+        : w.umwandler === "ab_wann" || w.umwandler === "uhrzeit" ? `<input id="${id}" ${d} type="time" value="${esc(v)}">`
+        : w.umwandler === "wetter" ? this.auswahl(id, [["", "wie jetzt"], ...Object.entries(this.d.wetter)], v, d)
+        : roh === "on" || roh === "off" ? this.auswahl(id, [["", "wie jetzt"], ["on", "ja"], ["off", "nein"]], v, d)
+        : `<input id="${id}" ${d} value="${esc(v)}" placeholder="${w.umwandler === "dauer" ? "wie jetzt, sonst Minuten" : "wie jetzt"}">`;
+      return `<label for="${id}">${esc(w.titel || w.name)}</label>${feld}`;
+    }).join("");
+    return ["Probe", a.name, `<label for="jetzt">Stell dir vor, es ist</label><input id="jetzt" type="datetime-local" value="${esc(o.jetzt)}"><label for="prolle">Wer spricht</label>${this.auswahl("prolle", rollen, o.rolle)}<label class="h"><input type="checkbox" id="entwuerfe" ${o.entwuerfe ? "checked" : ""}>Auch Entwürfe mitnehmen</label><details ${o.offen ? "open" : ""} id="mehr"><summary style="min-height:40px;padding-top:10px;cursor:pointer">Andere Werte annehmen</summary>${zeilen}</details><div class="zeile"><button class="b" data-a="wuerfeln">${e ? "Neu würfeln" : "Ansage bauen"}</button><button class="b o" data-a="beispiel">Beispielwerte</button>${e?.text ? `<button class="b o" data-a="hoer" data-n="${esc(a.id)}" data-r="${esc(o.rolle)}" data-t="${esc(e.text)}">Anhören</button>` : ""}</div>${teile}${weg ? `<details><summary style="min-height:40px;cursor:pointer">Was nicht infrage kam</summary><ul>${weg}</ul></details>` : ""}`];
   }
   s_einstellungen() {
     const e = this.d.einstellungen;
@@ -240,14 +300,22 @@ class SprachschatzPanel extends HTMLElement {
     const fest = { uhrzeit: z.toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" }), wochentag: z.toLocaleDateString("de-AT", { weekday: "long" }), datum: z.toLocaleDateString("de-AT", { day: "numeric", month: "long" }), tageszeit: "Tag" };
     return text.replace(PLATZ, (ganz, n, f, pos) => {
       const t = jetzt?.[n]?.formen?.[f || ""] ?? fest[n];
-      const s = !t || t.startsWith("(") ? "…" : t;
+      const s = !t || t.startsWith("(") ? jetzt?.[n]?.beispiel?.[f || ""] || "…" : t;
       return pos === 0 || /[.!?]\s+$/.test(text.slice(0, pos)) ? s[0].toUpperCase() + s.slice(1) : s;
     });
   }
+  nurBeispiel(text, jetzt) {
+    const fehlt = [...new Set([...text.matchAll(PLATZ)].filter(([, n, f]) => jetzt?.[n] && jetzt[n].formen[f || ""]?.startsWith("(")).map(([, n]) => this.titel(n)))];
+    return fehlt.length ? `<div class="s">Mit Beispiel für: ${esc(fehlt.join(", "))}. Im Alltag bleibt der Satz dann weg.</div>` : "";
+  }
   async vorschau() {
+    if (!this.feld("vor")) return;
+    this.o.jetzt ??= await this.ws("werte_jetzt");
     const v = this.feld("vor");
     if (!v) return;
-    v.innerHTML = this.bunt(this.feld("text").value) || '<span class="s">Hier erscheint die Vorschau.</span>';
+    const text = this.feld("text").value;
+    const fremd = [...text.matchAll(PLATZ)].map((m) => m[1]).filter((n) => !this.alleWerte().includes(n));
+    v.innerHTML = !text ? '<span class="s">Hier erscheint die Vorschau.</span>' : fremd.length ? `Diesen Wert gibt es nicht: ${esc(fremd.join(", "))}` : esc(this.mitWerten(text, this.o.jetzt)) + this.nurBeispiel(text, this.o.jetzt);
   }
   // Stimme wie beim echten Sprechen: Rolle vor Anlass vor Haus
   async a_hoer({ t, n, r: rollenId }) {
@@ -272,7 +340,36 @@ class SprachschatzPanel extends HTMLElement {
   a_fachNeu({ id }) { return this.geh({ seite: "fachForm", anlass: id }); }
   a_fachAendern() { return this.geh({ seite: "fachForm", fach: this.o.fach }); }
   a_wertForm({ n }) { return this.geh({ seite: "wertForm", name: n }); }
-  a_probe({ id }) { return this.geh({ seite: "probe", id, werte: {}, rolle: "", jetzt: "" }); }
+  async a_probe({ id }) {
+    const frei = this.anlass(id).faecher.some((f) => f.zahlen.freigegeben);
+    return this.geh({ seite: "probe", id, werte: {}, rolle: "", jetzt: "", entwuerfe: !frei, jetztWerte: await this.ws("werte_jetzt") });
+  }
+  async a_alleFrei({ id }) {
+    const n = await this.ws("freigeben", { anlass_id: id });
+    await this.lade();
+    this.melde(n ? `${n} Sätze freigegeben` : "Übrig sind nur Sätze für eigene Rollen, die gibst du in der Werkstatt frei");
+  }
+  a_beispiel() {
+    const o = this.o;
+    const nach = { wetter: "rainy", grad: "4", dauer: "90", ab_wann: "15:00", uhrzeit: "09:30", zahl: "3" };
+    this.liesProbe();
+    for (const w of this.d.werte) if (!o.werte[w.name]) o.werte[w.name] = w.art === "kalender" ? (/m(ue|ü)ll/i.test(w.name) ? "Restmüll" : /feiertag/i.test(w.name) ? "" : "9:30 Zahnarzt\n17:00 Einkaufen") : nach[w.umwandler] || "";
+    o.offen = true;
+    return this.wuerfle();
+  }
+  // Eingabe -> Wert, wie ihn der Kern erwartet
+  probeWert(w, v) {
+    if (w.art === "kalender" || w.umwandler === "ab_wann" || w.umwandler === "uhrzeit") {
+      const t = this.o.jetzt ? new Date(this.o.jetzt) : new Date();
+      const tag = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+      if (w.art !== "kalender") return `${tag}T${v}:00`;
+      return v.split("\n").map((z) => z.trim()).filter(Boolean).map((z) => {
+        const m = /^(\d{1,2})[:.](\d{2})\s+(.+)$/.exec(z);
+        return m ? { titel: m[3], beginn: `${tag}T${m[1].padStart(2, "0")}:${m[2]}:00`, ganztags: false } : { titel: z, beginn: tag, ganztags: true };
+      });
+    }
+    return ["grad", "dauer", "zahl"].includes(w.umwandler) ? v.replace(",", ".") : v;
+  }
   a_baustein({ id }) { return this.geh({ seite: "baustein", b: this.o.liste.find((b) => b.id === Number(id)) }); }
   a_bausteinNeu() { return this.geh({ seite: "baustein", b: { fach_id: this.o.fach, text: "", bedingungen: [], ton: "", rolle: "", gewicht: 1, zustand: "freigegeben" } }); }
   a_bedNeu() { this.feld("beds").insertAdjacentHTML("beforeend", this.bedZeile({ wert: this.alleWerte()[0], vergleich: "ist", soll: "" })); }
@@ -323,14 +420,20 @@ class SprachschatzPanel extends HTMLElement {
   }
   async a_urteil({ id, z }) { await this.ws("speichern", { art: "baustein", daten: { id: Number(id), zustand: z } }); return this.lade(); }
   async a_bewerte({ b, u }) { await this.ws("bewerten", { bausteine: b.split(",").map(Number), urteil: u }); this.melde({ mehr: "Kommt öfter", weniger: "Kommt seltener", nie: "Kommt nie wieder" }[u]); }
-  async a_wuerfeln() {
+  a_wuerfeln() { this.liesProbe(); return this.wuerfle(); }
+  liesProbe() {
     const o = this.o;
+    o.entwuerfe = this.feld("entwuerfe").checked;
     o.jetzt = this.feld("jetzt").value;
     o.rolle = this.feld("prolle").value;
     o.offen = this.feld("mehr").open;
     o.werte = {};
     for (const i of this.shadowRoot.querySelectorAll("[data-wert]")) if (i.value.trim()) o.werte[i.dataset.wert] = i.value.trim();
-    o.ergebnis = await this.ws("probe", { anlass_id: o.id, werte: o.werte, rolle: o.rolle, ...(o.jetzt ? { jetzt: o.jetzt } : {}) });
+  }
+  async wuerfle() {
+    const o = this.o;
+    const werte = Object.fromEntries(Object.entries(o.werte).filter(([, v]) => v).map(([n, v]) => [n, this.probeWert(this.wert(n), v)]));
+    o.ergebnis = await this.ws("probe", { anlass_id: o.id, werte, rolle: o.rolle, entwuerfe: o.entwuerfe, ...(o.jetzt ? { jetzt: o.jetzt } : {}) });
     this.zeichne();
   }
   a_paketLaden() {

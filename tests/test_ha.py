@@ -227,3 +227,40 @@ def test_alte_datenbank_wird_ergaenzt(tmp_path):
         assert db.bausteine("a.f")[0]["text"] == "Hallo." and db.bausteine("a.f")[0]["notiz"] == ""
         assert db.anlass("a")["tts"] == ""
         db.schliessen()
+
+
+async def test_probe_mit_entwuerfen_und_sammelfreigabe(hass, kern, hass_ws_client):
+    ws = await hass_ws_client(hass)
+
+    async def frage(typ, **k):
+        await ws.send_json_auto_id({"type": f"{DOMAIN}/{typ}", **k})
+        return (await ws.receive_json())["result"]
+
+    kern.db._db.execute("UPDATE baustein SET zustand='entwurf'")
+    ohne = await frage("probe", anlass_id="heimkommen")
+    assert ohne["text"] == "Hallo." and ohne["teile"][1]["grund"] == "noch kein Satz freigegeben"
+    mit = await frage("probe", anlass_id="heimkommen", entwuerfe=True)
+    assert mit["text"].startswith(("Da bist du ja.", "Willkommen daheim."))
+    # Entwürfe werden nie wirklich gesagt
+    assert (await rufe(hass, "text"))["text"] == "Hallo."
+
+    kern.db.speichern("baustein", {"id": 1, "zustand": "abgelehnt"})
+    assert await frage("freigeben", anlass_id="heimkommen") == 3
+    zustand = {b["id"]: (b["rolle"], b["zustand"]) for b in kern.db.bausteine()}
+    assert zustand[1] == ("", "abgelehnt")
+    assert ("butler", "entwurf") in zustand.values()  # Rollen bleiben, bis sie jemand eigens freigibt
+    assert await frage("freigeben", anlass_id="heimkommen", rolle="butler") == 1
+
+
+async def test_probe_mit_terminen(hass, kern, hass_ws_client):
+    kern.db.speichern(
+        "baustein", {"fach_id": "heimkommen.gruss", "text": "{termine:liste}.", "zustand": "freigegeben"}
+    )
+    for i in (1, 2):
+        kern.db.speichern("baustein", {"id": i, "zustand": "abgelehnt"})
+    ws = await hass_ws_client(hass)
+    termin = {"titel": "Zahnarzt", "beginn": "2026-12-23T09:30:00", "ganztags": False}
+    await ws.send_json_auto_id(
+        {"type": f"{DOMAIN}/probe", "anlass_id": "heimkommen", "werte": {"termine": [termin]}}
+    )
+    assert (await ws.receive_json())["result"]["text"].startswith("Um halb zehn Zahnarzt.")

@@ -187,6 +187,7 @@ def waehle_fach(
     jetzt: datetime,
     zufall: Random,
     rolle: str = "",
+    entwuerfe: bool = False,
 ) -> Teil:
     teil = Teil(fach["id"], fach["name"])
     pflicht = bool(fach["pflicht"])
@@ -197,9 +198,10 @@ def waehle_fach(
     if not pflicht and zufall.random() * 100 >= fach["chance"]:
         teil.grund = "heute nicht an der Reihe"
         return teil
+    erlaubt = ("freigegeben", "entwurf") if entwuerfe else ("freigegeben",)
     frei, gesperrt = [], []
     for b in bausteine:
-        if b["zustand"] != "freigegeben" or b["rolle"] != rolle:
+        if b["zustand"] not in erlaubt or b["rolle"] != rolle:
             continue
         grund, stuecke = sieb(b, werte, jetzt, fach["sperre_tage"])
         teil.kandidaten.append({"id": b["id"], "text": b["text"], "grund": grund, "gewicht": b["gewicht"]})
@@ -217,7 +219,7 @@ def waehle_fach(
         teil.stuecke = [{"text": fach["notsatz"]}]
         return teil
     else:
-        teil.grund = "kein Baustein passt"
+        teil.grund = "kein Satz passt gerade" if teil.kandidaten else "noch kein Satz freigegeben"
         return teil
     teil.baustein_id, teil.stuecke = b["id"], stuecke
     teil.text = "".join(s["text"] for s in stuecke)
@@ -231,12 +233,13 @@ def baue(
     jetzt: datetime,
     zufall: Random,
     rolle: str = "",
+    entwuerfe: bool = False,
 ) -> Ansage:
     """Alle Fächer der Reihe nach füllen und zu einem Text verbinden."""
     werte = zeitwerte(jetzt) | werte
     teile = [
-        waehle_fach(f, bausteine.get(f["id"], []), werte, jetzt, zufall, rolle)
+        waehle_fach(f, bausteine.get(f["id"], []), werte, jetzt, zufall, rolle, entwuerfe)
         for f in sorted(faecher, key=lambda f: f["reihenfolge"])
     ]
     text = " ".join(t.text.strip() for t in teile if t.text)
-    return Ansage(text, teile, "" if text else "kein Baustein passt")
+    return Ansage(text, teile, "" if text else "kein Satz passt gerade")
