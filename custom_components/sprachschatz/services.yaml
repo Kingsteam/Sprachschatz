@@ -1,0 +1,34 @@
+text:
+  fields:
+    anlass:
+      required: true
+      example: kaffee_heiss
+      selector:
+        text:
+    werte:
+      example: '{"weg_dauer": 65}'
+      selector:
+        object:
+    rolle:
+      selector:
+        text:
+sprechen:
+  fields:
+    anlass:
+      required: true
+      example: kaffee_heiss
+      selector:
+        text:
+    werte:
+      example: '{"weg_dauer": 65}'
+      selector:
+        object:
+    rolle:
+      selector:
+        text:
+    ziel:
+      selector:
+        entity:
+          filter:
+            - domain: assist_satellite
+            - domain: media_player

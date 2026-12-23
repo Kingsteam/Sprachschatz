@@ -1,0 +1,7 @@
+pytest-homeassistant-custom-component==0.13.375
+home-assistant-frontend==20260930.5
+ruff==0.17.5
+mutagen==1.48.1
+# neuere Fassungen passen nicht zur getesteten HA-Version
+habluetooth==7.2.1
+ha-ffmpeg==3.2.2

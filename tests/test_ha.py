@@ -1,0 +1,193 @@
+"""Datenbank, Aktionen und WebSocket in einem simulierten Home Assistant."""
+
+from datetime import timedelta
+
+from homeassistant.core import SupportsResponse
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
+import pytest
+from pytest_homeassistant_custom_component.common import async_mock_service
+
+from custom_components.sprachschatz.const import DOMAIN
+from custom_components.sprachschatz.db import Datenbank, Ungueltig
+
+from .conftest import paket
+
+BOX = "assist_satellite.a"
+BUTLER = {"id": "butler", "name": "Butler", "tts": "tts.b", "stimme": "James", "sprache": "en-GB",
+          "wenn": {"wert": "gaeste", "vergleich": "ist", "soll": "on"}}  # fmt: skip
+
+
+async def rufe(hass, dienst, **daten):
+    return await hass.services.async_call(
+        DOMAIN, dienst, {"anlass": "heimkommen", **daten}, blocking=True, return_response=True
+    )
+
+
+async def test_text(hass, kern):
+    hass.states.async_set("sensor.draussen", "3.2")
+    r = await rufe(hass, "text", werte={"weg_dauer": 65})
+    assert r["text"].endswith("Gut eine Stunde weg, und das bei drei Grad.")
+    assert len(r["bausteine"]) == 2 and not r["gesprochen"]
+    # zweimal hintereinander nie derselbe Gruß
+    r2 = await rufe(hass, "text", werte={"weg_dauer": 65})
+    assert r2["bausteine"][0] != r["bausteine"][0]
+
+
+async def test_wert_fehlt(hass, kern):
+    assert len((await rufe(hass, "text"))["bausteine"]) == 1
+
+
+async def test_sprechen_im_raum(hass, kern):
+    rufe_box = async_mock_service(hass, "assist_satellite", "announce")
+    hass.states.async_set("sensor.raum", "kueche")
+    hass.states.async_set(BOX, "idle")
+    kern.db.einstellen({"raum_quelle": "sensor.raum", "boxen": {"kueche": BOX}})
+    r = await rufe(hass, "sprechen")
+    assert r["gesprochen"] and r["ziel"] == BOX
+    assert rufe_box[0].data["message"] == r["text"]
+    assert kern.db.verlauf()[0]["gesprochen"]
+
+
+async def test_gaeste_schweigen_oder_butler(hass, kern):
+    rufe_box = async_mock_service(hass, "assist_satellite", "announce")
+    hass.states.async_set(BOX, "idle")
+    hass.states.async_set("input_boolean.gaeste", "on")
+    kern.db.einstellen({"standard_box": BOX})
+    r = await rufe(hass, "sprechen")
+    assert not r["gesprochen"] and r["grund"] == "Ruhe: gaeste" and not rufe_box
+    assert kern.db.verlauf()[0]["grund"] == "Ruhe: gaeste"
+    kern.db.einstellen({"rollen": [BUTLER]})
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("homeassistant.components.tts.generate_media_source_id",
+                   lambda hass, text, **k: f"{k['engine']}|{k['language']}|{k['options']['voice']}|{text}")  # fmt: skip
+        r = await rufe(hass, "sprechen")
+    assert r["rolle"] == "butler"
+    assert rufe_box[0].data["media_id"] == "tts.b|en-GB|James|Guten Abend, die Herrschaften."
+
+
+async def test_box_nicht_erreichbar(hass, kern):
+    r = await rufe(hass, "sprechen", ziel=BOX)
+    assert r["grund"] == "Box war besetzt"
+    assert (await rufe(hass, "sprechen"))["grund"] == "keine Box eingestellt"
+
+
+async def test_lautsprecher(hass, kern):
+    sprache = async_mock_service(hass, "tts", "speak")
+    kern.db.einstellen({"tts": "tts.x", "stimme": "M"})
+    r = await rufe(hass, "sprechen", ziel="media_player.a")
+    assert r["gesprochen"]
+    assert sprache[0].data["options"] == {"voice": "M"} and sprache[0].data["language"] == "de"
+
+
+async def test_pause_und_aus(hass, kern):
+    kern.db.speichern("anlass", {"id": "heimkommen", "pause_min": 10})
+    assert (await rufe(hass, "text"))["text"]
+    assert (await rufe(hass, "text"))["grund"] == "Pause seit der letzten Ansage"
+    kern.db.speichern("anlass", {"id": "heimkommen", "aktiv": False})
+    assert (await rufe(hass, "text"))["grund"] == "Anlass ist aus"
+
+
+async def test_unbekannter_anlass(hass, kern):
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(DOMAIN, "text", {"anlass": "x"}, blocking=True, return_response=True)
+
+
+async def test_kalender_und_regen(hass, kern):
+    beginn = dt_util.now() + timedelta(hours=2)
+    heute, morgen = (dt_util.now().date().isoformat(), (dt_util.now() + timedelta(days=1)).date().isoformat())
+
+    async def termine(ruf):
+        return {
+            "calendar.a": {
+                "events": [
+                    {"start": morgen, "summary": "Morgen"},
+                    {"start": heute, "summary": "Frei"},
+                    {"start": beginn.isoformat(), "summary": "Zahnarzt"},
+                ]
+            }
+        }
+
+    async def wetter(ruf):
+        return {
+            "weather.a": {
+                "forecast": [
+                    {"datetime": dt_util.utcnow().isoformat(), "condition": "cloudy", "precipitation": 0},
+                    {"datetime": beginn.isoformat(), "condition": "rainy"},
+                ]
+            }
+        }
+
+    hass.services.async_register("calendar", "get_events", termine, supports_response=SupportsResponse.ONLY)
+    hass.services.async_register("weather", "get_forecasts", wetter, supports_response=SupportsResponse.ONLY)
+    kern.db.speichern(
+        "wert", {"name": "regen_ab", "art": "regen", "quelle": "weather.a", "umwandler": "ab_wann"}
+    )
+    w = await kern.async_werte({"termine", "regen_ab"})
+    assert [t["titel"] for t in w["termine"].roh] == ["Zahnarzt", "Frei"]
+    assert w["regen_ab"].roh == beginn
+
+
+async def test_datenbank_regeln(hass, kern, tmp_path):
+    db = kern.db
+    assert db.einlesen(paket()) == {"neu": 0, "doppelt": 5, "fehler": []}
+    with pytest.raises(Ungueltig, match="gibt es in dem Fach schon"):
+        db.speichern("baustein", {"fach_id": "heimkommen.gruss", "text": "da bist du ja!"})
+    with pytest.raises(Ungueltig, match="gibt es nicht"):
+        db.speichern("baustein", {"fach_id": "heimkommen.gruss", "text": "{quatsch}"})
+    with pytest.raises(Ungueltig, match="Unbekannte Felder"):
+        db.speichern("baustein", {"fach_id": "heimkommen.gruss", "text": "a", "zuletzt": "x"})
+    kopie = Datenbank(tmp_path / "kopie.db")
+    assert kopie.einlesen(db.ausgeben())["fehler"] == []
+    assert kopie.ausgeben() == db.ausgeben()
+    kopie.schliessen()
+
+
+async def test_bewerten(hass, kern):
+    b = kern.db.bausteine("heimkommen.gruss")[0]
+    for _ in range(9):
+        kern.db.bewerten(b["id"], "mehr")
+    assert kern.db.bausteine("heimkommen.gruss")[0]["gewicht"] == 8
+    kern.db.bewerten(b["id"], "nie")
+    assert kern.db.bausteine("heimkommen.gruss")[0]["zustand"] == "abgelehnt"
+
+
+async def test_websocket(hass, kern, hass_ws_client):
+    ws = await hass_ws_client(hass)
+
+    async def frage(typ, **k):
+        await ws.send_json_auto_id({"type": f"{DOMAIN}/{typ}", **k})
+        return await ws.receive_json()
+
+    alles = (await frage("alles"))["result"]
+    assert alles["anlaesse"][0]["faecher"][0]["zahlen"] == {"freigegeben": 3}
+    assert "uhrzeit" in alles["zeitwerte"]
+    probe = (
+        await frage(
+            "probe",
+            anlass_id="heimkommen",
+            werte={"weg_dauer": 30, "temperatur": -1},
+            jetzt="2026-12-26T09:20",
+        )
+    )["result"]
+    assert "Eine halbe Stunde weg, und das bei ein Grad unter null." in probe["text"]
+    assert probe["teile"][1]["stuecke"][0]["herkunft"] == "zeit"
+    assert (await frage("verlauf"))["result"] == []  # die Probe hinterlässt nichts
+    entwurf = (await frage("bausteine", zustand="entwurf"))["result"][0]
+    r = await frage("speichern", art="baustein", daten={"id": entwurf["id"], "zustand": "freigegeben"})
+    assert r["result"]["text"] == "Nur ein Entwurf." and r["result"]["zustand"] == "freigegeben"
+    assert not (await frage("speichern", art="baustein", daten={"id": 999, "text": "x"}))["success"]
+    assert not (await frage("einlesen", paket={"format": 1, "anlaesse": [{}]}))["success"]
+    assert "termine" in (await frage("werte_jetzt"))["result"]
+
+
+async def test_websocket_nur_admin(hass, kern, hass_ws_client, hass_read_only_access_token):
+    ws = await hass_ws_client(hass, hass_read_only_access_token)
+    await ws.send_json_auto_id({"type": f"{DOMAIN}/alles"})
+    assert (await ws.receive_json())["error"]["code"] == "unauthorized"
+
+
+async def test_rollen_werden_geprueft(hass, kern):
+    for falsch in ([{"id": "x"}], ["x"], [{"id": "x", "name": "X", "wenn": {"wert": "a"}}]):
+        with pytest.raises(Ungueltig):
+            kern.db.einstellen({"rollen": falsch})

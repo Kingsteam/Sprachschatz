@@ -1,0 +1,63 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sprachschatz einrichten",
+        "description": "Sprachschatz setzt Ansagen aus Textbausteinen zusammen, ohne KI und ohne Internet. Alles Weitere stellst du im Panel ein."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Sprachschatz ist schon eingerichtet."
+    }
+  },
+  "exceptions": {
+    "nicht_geladen": {
+      "message": "Sprachschatz ist nicht geladen."
+    },
+    "anlass_unbekannt": {
+      "message": "Den Anlass {anlass} gibt es nicht."
+    }
+  },
+  "services": {
+    "text": {
+      "name": "Text holen",
+      "description": "Liefert den fertigen Text zu einem Anlass, ohne zu sprechen.",
+      "fields": {
+        "anlass": {
+          "name": "Anlass",
+          "description": "Kennung des Anlasses im Sprachschatz."
+        },
+        "werte": {
+          "name": "Werte",
+          "description": "Zusätzliche Werte für die Platzhalter."
+        },
+        "rolle": {
+          "name": "Rolle",
+          "description": "Rolle erzwingen. Leer lassen, dann entscheidet der Sprachschatz."
+        }
+      }
+    },
+    "sprechen": {
+      "name": "Sprechen",
+      "description": "Setzt die Ansage zu einem Anlass zusammen und spricht sie.",
+      "fields": {
+        "anlass": {
+          "name": "Anlass",
+          "description": "Kennung des Anlasses im Sprachschatz."
+        },
+        "werte": {
+          "name": "Werte",
+          "description": "Zusätzliche Werte für die Platzhalter."
+        },
+        "rolle": {
+          "name": "Rolle",
+          "description": "Rolle erzwingen. Leer lassen, dann entscheidet der Sprachschatz."
+        },
+        "ziel": {
+          "name": "Ziel",
+          "description": "Box oder Lautsprecher. Leer lassen, dann spricht die Box im richtigen Raum."
+        }
+      }
+    }
+  }
+}

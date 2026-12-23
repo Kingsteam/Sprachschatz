@@ -1,0 +1,63 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Sprachschatz",
+        "description": "Sprachschatz builds announcements from text snippets, without AI or internet. Everything else is set up in the panel."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Sprachschatz is already set up."
+    }
+  },
+  "exceptions": {
+    "nicht_geladen": {
+      "message": "Sprachschatz is not loaded."
+    },
+    "anlass_unbekannt": {
+      "message": "Occasion {anlass} does not exist."
+    }
+  },
+  "services": {
+    "text": {
+      "name": "Get text",
+      "description": "Returns the finished text for an occasion without speaking.",
+      "fields": {
+        "anlass": {
+          "name": "Occasion",
+          "description": "ID of the occasion."
+        },
+        "werte": {
+          "name": "Values",
+          "description": "Additional values for the placeholders."
+        },
+        "rolle": {
+          "name": "Role",
+          "description": "Force a role. Leave empty to let Sprachschatz decide."
+        }
+      }
+    },
+    "sprechen": {
+      "name": "Speak",
+      "description": "Builds the announcement for an occasion and speaks it.",
+      "fields": {
+        "anlass": {
+          "name": "Occasion",
+          "description": "ID of the occasion."
+        },
+        "werte": {
+          "name": "Values",
+          "description": "Additional values for the placeholders."
+        },
+        "rolle": {
+          "name": "Role",
+          "description": "Force a role. Leave empty to let Sprachschatz decide."
+        },
+        "ziel": {
+          "name": "Target",
+          "description": "Satellite or speaker. Leave empty to use the one in the right room."
+        }
+      }
+    }
+  }
+}
