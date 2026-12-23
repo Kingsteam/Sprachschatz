@@ -2,6 +2,11 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.1.1] - unveröffentlicht
+
+### Neu
+- Eigene Sprache und Stimme je Anlass, Notiz oder Übersetzung je Baustein
+
 ## [0.1.0] - unveröffentlicht
 
 ### Neu

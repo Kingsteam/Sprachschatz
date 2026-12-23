@@ -10,11 +10,13 @@ import sqlite3
 from threading import RLock
 from typing import Any
 
-from .auswahl import norm, pruefe_bedingung, pruefe_text, zeitwerte
+from .auswahl import PLATZHALTER, norm, pruefe_bedingung, pruefe_text, zeitwerte
 from .const import EINSTELLUNGEN, HERKUNFT, MAX_IMPORT, SPERRE_TAGE, VERLAUF_TAGE, ZUSTAENDE
 from .sprache import UMWANDLER
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+# Spalten, die nach Fassung 1 dazugekommen sind
+NEUE_SPALTEN = {"anlass": ("tts", "stimme"), "baustein": ("notiz",)}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS anlass (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, beschreibung TEXT NOT NULL DEFAULT '',
@@ -60,6 +62,8 @@ SPALTEN: dict[str, tuple[str, dict[str, Any]]] = {
             "beschreibung": "",
             "aktiv": True,
             "sprache": "de",
+            "tts": "",
+            "stimme": "",
             "ruhe": [],
             "pause_min": 0,
         },
@@ -83,6 +87,7 @@ SPALTEN: dict[str, tuple[str, dict[str, Any]]] = {
         {
             "fach_id": "",
             "text": "",
+            "notiz": "",
             "bedingungen": [],
             "ton": "",
             "rolle": "",
@@ -137,6 +142,11 @@ class Datenbank:
             self._db.close()
             raise Ungueltig("Die Datenbank stammt aus einer neueren Fassung von Sprachschatz")
         self._db.executescript(SCHEMA)
+        for tabelle, spalten in NEUE_SPALTEN.items():
+            da = {z["name"] for z in self._db.execute(f"PRAGMA table_info({tabelle})")}
+            for spalte in spalten:
+                if spalte not in da:
+                    self._db.execute(f"ALTER TABLE {tabelle} ADD COLUMN {spalte} TEXT NOT NULL DEFAULT ''")
         self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self._db.commit()
 
@@ -209,6 +219,11 @@ class Datenbank:
         p: list[str] = []
         if art == "baustein":
             p += pruefe_text(d["text"], self.umwandler())
+            sprache = self._alle(
+                "SELECT sprache FROM anlass JOIN fach ON anlass.id=anlass_id WHERE fach.id=?", (d["fach_id"],)
+            )
+            if sprache and not sprache[0]["sprache"].startswith("de") and PLATZHALTER.search(d["text"]):
+                p.append("Werte werden nur auf Deutsch ausgesprochen, dieser Anlass hat eine andere Sprache")
             if d["zustand"] not in ZUSTAENDE:
                 p.append(f"Zustand {d['zustand']!r} gibt es nicht")
             if not 0 < d["gewicht"] <= 10:

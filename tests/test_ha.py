@@ -1,6 +1,7 @@
 """Datenbank, Aktionen und WebSocket in einem simulierten Home Assistant."""
 
 from datetime import timedelta
+import sqlite3
 
 from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
@@ -9,7 +10,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import async_mock_service
 
 from custom_components.sprachschatz.const import DOMAIN
-from custom_components.sprachschatz.db import Datenbank, Ungueltig
+from custom_components.sprachschatz.db import SCHEMA, Datenbank, Ungueltig
 
 from .conftest import paket
 
@@ -191,3 +192,38 @@ async def test_rollen_werden_geprueft(hass, kern):
     for falsch in ([{"id": "x"}], ["x"], [{"id": "x", "name": "X", "wenn": {"wert": "a"}}]):
         with pytest.raises(Ungueltig):
             kern.db.einstellen({"rollen": falsch})
+
+
+async def test_anlass_in_anderer_sprache(hass, kern, monkeypatch):
+    rufe_box = async_mock_service(hass, "assist_satellite", "announce")
+    hass.states.async_set(BOX, "idle")
+    monkeypatch.setattr(
+        "homeassistant.components.tts.generate_media_source_id",
+        lambda hass, text, **k: f"{k['engine']}|{k['language']}|{k['options']['voice']}|{text}",
+    )
+    kopf = {"id": "gast", "name": "Gast", "sprache": "hr-HR", "tts": "tts.cloud", "stimme": "G"}
+    baustein = {"text": "Dobar dan, čovječe!", "notiz": "Guten Tag, Mensch!", "zustand": "freigegeben"}
+    fach = {"id": "gruss", "name": "Gruß", "pflicht": True, "bausteine": [baustein]}
+    assert kern.db.einlesen({"format": 1, "anlaesse": [kopf | {"faecher": [fach]}]})["neu"] == 1
+    r = await rufe(hass, "sprechen", anlass="gast", ziel=BOX)
+    assert r["gesprochen"]
+    assert rufe_box[0].data["media_id"] == "tts.cloud|hr-HR|G|Dobar dan, čovječe!"
+    # Umwandler sprechen nur Deutsch
+    with pytest.raises(Ungueltig, match="nur auf Deutsch"):
+        kern.db.speichern("baustein", {"fach_id": "gast.gruss", "text": "Vani je {temperatur}."})
+
+
+def test_alte_datenbank_wird_ergaenzt(tmp_path):
+    alt = sqlite3.connect(tmp_path / "alt.db")
+    alt.executescript(SCHEMA)
+    alt.execute("INSERT INTO anlass (id, name) VALUES ('a', 'A')")
+    alt.execute("INSERT INTO fach (id, anlass_id, name) VALUES ('a.f', 'a', 'F')")
+    alt.execute("INSERT INTO baustein (fach_id, text, norm) VALUES ('a.f', 'Hallo.', 'hallo')")
+    alt.execute("PRAGMA user_version = 1")
+    alt.commit()
+    alt.close()
+    for _ in range(2):  # auch beim zweiten Öffnen
+        db = Datenbank(tmp_path / "alt.db")
+        assert db.bausteine("a.f")[0]["text"] == "Hallo." and db.bausteine("a.f")[0]["notiz"] == ""
+        assert db.anlass("a")["tts"] == ""
+        db.schliessen()

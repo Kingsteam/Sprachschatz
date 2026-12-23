@@ -255,13 +255,14 @@ class Kern:
         rolle: dict[str, Any] | None,
         einst: dict[str, Any],
     ) -> None:
-        stimme_von = rolle if rolle and rolle.get("tts") else einst
+        # Rolle vor Anlass vor Haus
+        stimme_von = next((x for x in (rolle, anlass) if x and x.get("tts")), einst)
         engine, stimme = stimme_von.get("tts", ""), stimme_von.get("stimme", "")
         sprache = (rolle or {}).get("sprache") or anlass["sprache"]
         optionen = {"voice": stimme} if stimme else {}
         if ziel.startswith("assist_satellite."):
             daten: dict[str, Any] = {"preannounce": False}
-            if engine and (stimme_von is rolle or sprache != "de"):
+            if engine and (stimme_von is not einst or sprache != "de"):
                 # erst hier laden: tts bringt Zusatzpakete mit, die nicht jeder braucht
                 from homeassistant.components import tts
 
