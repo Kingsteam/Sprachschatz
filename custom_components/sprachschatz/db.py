@@ -10,13 +10,19 @@ import sqlite3
 from threading import RLock
 from typing import Any
 
-from .auswahl import PLATZHALTER, norm, pruefe_bedingung, pruefe_text, zeitwerte
+from .auswahl import PLATZHALTER, norm, pruefe_antworten, pruefe_bedingung, pruefe_text, zeitwerte
 from .const import EINSTELLUNGEN, HERKUNFT, MAX_IMPORT, SPERRE_TAGE, VERLAUF_TAGE, ZUSTAENDE
 from .sprache import UMWANDLER
 
 SCHEMA_VERSION = 2
 # Spalten, die nach Fassung 1 dazugekommen sind
-NEUE_SPALTEN = {"anlass": ("tts", "stimme"), "baustein": ("notiz",)}
+TEXT, JANEIN, LISTE = "TEXT NOT NULL DEFAULT ''", "INTEGER NOT NULL DEFAULT 0", "TEXT NOT NULL DEFAULT '[]'"
+NEUE_SPALTEN = {
+    "anlass": {"tts": TEXT, "stimme": TEXT, "fuer_andere": JANEIN, "antworten": LISTE, "nachfrage": TEXT},
+    "fach": {"notiz": TEXT},
+    "baustein": {"notiz": TEXT},
+    "wert": {"privat": JANEIN},
+}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS anlass (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, beschreibung TEXT NOT NULL DEFAULT '',
@@ -49,9 +55,9 @@ CREATE TABLE IF NOT EXISTS verlauf (
 CREATE INDEX IF NOT EXISTS verlauf_zeit ON verlauf(zeit);
 CREATE TABLE IF NOT EXISTS einstellung (name TEXT PRIMARY KEY, wert TEXT NOT NULL);
 """
-JSON_FELDER = {"ruhe", "bedingungen", "bausteine"}
-BOOL_FELDER = {"aktiv", "pflicht", "gesprochen"}
-WERT_ARTEN = ("zustand", "attribut", "seit", "kalender", "regen", "mitgegeben")
+JSON_FELDER = {"ruhe", "bedingungen", "bausteine", "antworten"}
+BOOL_FELDER = {"aktiv", "pflicht", "gesprochen", "fuer_andere", "privat"}
+WERT_ARTEN = ("zustand", "attribut", "seit", "kalender", "regen", "nachrichten", "mitgegeben")
 # Was sich über die Oberfläche speichern lässt, je Tabelle mit Schlüssel
 SPALTEN: dict[str, tuple[str, dict[str, Any]]] = {
     "anlass": (
@@ -66,6 +72,9 @@ SPALTEN: dict[str, tuple[str, dict[str, Any]]] = {
             "stimme": "",
             "ruhe": [],
             "pause_min": 0,
+            "fuer_andere": False,
+            "antworten": [],
+            "nachfrage": "",
         },
     ),
     "fach": (
@@ -79,6 +88,7 @@ SPALTEN: dict[str, tuple[str, dict[str, Any]]] = {
             "chance": 100,
             "sperre_tage": SPERRE_TAGE,
             "notsatz": "",
+            "notiz": "",
             "bedingungen": [],
         },
     ),
@@ -106,6 +116,7 @@ SPALTEN: dict[str, tuple[str, dict[str, Any]]] = {
             "attribut": "",
             "umwandler": "text",
             "herkunft": "haus",
+            "privat": False,
         },
     ),
 }
@@ -144,9 +155,11 @@ class Datenbank:
         self._db.executescript(SCHEMA)
         for tabelle, spalten in NEUE_SPALTEN.items():
             da = {z["name"] for z in self._db.execute(f"PRAGMA table_info({tabelle})")}
-            for spalte in spalten:
+            for spalte, form in spalten.items():
                 if spalte not in da:
-                    self._db.execute(f"ALTER TABLE {tabelle} ADD COLUMN {spalte} TEXT NOT NULL DEFAULT ''")
+                    self._db.execute(f"ALTER TABLE {tabelle} ADD COLUMN {spalte} {form}")
+                    if spalte == "privat":  # Kalender gelten als privat, bis jemand es anders sagt
+                        self._db.execute("UPDATE wert SET privat=1 WHERE art='kalender'")
         self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self._db.commit()
 
@@ -214,15 +227,34 @@ class Datenbank:
         return EINSTELLUNGEN | {k: v for k, v in gespeichert.items() if k in EINSTELLUNGEN}
 
     # --- Prüfen --------------------------------------------------------------
+    def _anlass_von(self, fach_id: str) -> dict[str, Any] | None:
+        treffer = self._alle(
+            "SELECT anlass.* FROM anlass JOIN fach ON anlass.id=anlass_id WHERE fach.id=?", (fach_id,)
+        )
+        return treffer[0] if treffer else None
+
+    def _privates(self, namen: set[Any]) -> list[str]:
+        """Private Werte haben in Ansagen für andere nichts verloren."""
+        return [
+            f"„{w['titel'] or w['name']}“ ist privat, diesen Anlass hören auch andere"
+            for w in self.werte()
+            if w["privat"] and w["name"] in namen
+        ]
+
     def pruefe(self, art: str, d: dict[str, Any]) -> list[str]:
         p: list[str] = []
         if art == "baustein":
             p += pruefe_text(d["text"], self.umwandler())
-            sprache = self._alle(
-                "SELECT sprache FROM anlass JOIN fach ON anlass.id=anlass_id WHERE fach.id=?", (d["fach_id"],)
-            )
-            if sprache and not sprache[0]["sprache"].startswith("de") and PLATZHALTER.search(d["text"]):
-                p.append("Werte werden nur auf Deutsch ausgesprochen, dieser Anlass hat eine andere Sprache")
+            anlass = self._anlass_von(d["fach_id"])
+            if anlass and not anlass["sprache"].startswith("de"):
+                if PLATZHALTER.search(d["text"]):
+                    p.append(
+                        "Werte werden nur auf Deutsch ausgesprochen, dieser Anlass hat eine andere Sprache"
+                    )
+                if not d["notiz"].strip():
+                    p.append("Bitte die deutsche Übersetzung dazuschreiben")
+            if anlass and anlass["fuer_andere"]:
+                p += self._privates({n for n, _ in PLATZHALTER.findall(d["text"])})
             if d["zustand"] not in ZUSTAENDE:
                 p.append(f"Zustand {d['zustand']!r} gibt es nicht")
             if not 0 < d["gewicht"] <= 10:
@@ -233,7 +265,12 @@ class Datenbank:
             if d["art"] not in WERT_ARTEN:
                 p.append(f"Art {d['art']!r} gibt es nicht")
             elif d["art"] != "mitgegeben" and not d["quelle"]:
-                p.append("Es fehlt die Entität")
+                p.append("Es fehlt die Adresse" if d["art"] == "nachrichten" else "Es fehlt die Entität")
+            elif d["art"] == "nachrichten":
+                if not all(q.strip().startswith(("https://", "http://")) for q in d["quelle"].split(",")):
+                    p.append("Die Adresse einer Nachrichtenquelle beginnt mit https://")
+                if d["umwandler"] != "meldungen":
+                    p.append("Nachrichten brauchen den Umwandler „meldungen“")
             if d["herkunft"] not in HERKUNFT:
                 p.append(f"Herkunft {d['herkunft']!r} gibt es nicht")
         elif not d["name"].strip():
@@ -245,6 +282,12 @@ class Datenbank:
                 p.append("Die Kennung darf nur Kleinbuchstaben, Ziffern und _ enthalten")
         if art == "fach" and not 0 <= d["chance"] <= 100:
             p.append("Die Chance liegt zwischen 0 und 100")
+        if art == "anlass" and (fehler := pruefe_antworten(d["antworten"])):
+            p.append(fehler)
+        if art in ("fach", "baustein"):
+            anlass = self._anlass_von(d["fach_id"]) if art == "baustein" else self.anlass(d["anlass_id"])
+            if anlass and anlass["fuer_andere"]:
+                p += self._privates({b.get("wert") for b in d["bedingungen"] if isinstance(b, dict)})
         bedingungen = d.get("bedingungen", d.get("ruhe", []))
         bekannt = self.umwandler() if bedingungen else {}
         for b in bedingungen:
@@ -266,6 +309,8 @@ class Datenbank:
             if art == "baustein" and kennung and not alt:
                 raise Ungueltig("Diesen Baustein gibt es nicht mehr")
             d = {k: daten.get(k, alt[0][k] if alt else v) for k, v in vorgaben.items()}
+            if art == "wert" and not alt and "privat" not in daten:
+                d["privat"] = d["art"] == "kalender"
             if probleme := self.pruefe(art, d):
                 raise Ungueltig(". ".join(probleme))
             if art == "baustein":
@@ -305,6 +350,8 @@ class Datenbank:
         for k, v in daten.items():
             if type(v) is not type(EINSTELLUNGEN[k]):
                 raise Ungueltig(f"Einstellung {k} hat die falsche Form")
+        if not all(isinstance(w, str) for w in daten.get("sperrwoerter", [])):
+            raise Ungueltig("Die Sperrwörter haben die falsche Form")
         for r in daten.get("rollen", []):
             if not isinstance(r, dict) or not r.get("id") or not r.get("name"):
                 raise Ungueltig("Jede Rolle braucht id und name")
@@ -362,7 +409,21 @@ class Datenbank:
             self._db.commit()
 
     def verlauf(self, anzahl: int = 100) -> list[dict[str, Any]]:
-        return self._alle("SELECT * FROM verlauf ORDER BY id DESC LIMIT ?", (anzahl,))
+        """Die letzten Ansagen, fremdsprachige mit Übersetzung."""
+        zeilen = self._alle("SELECT * FROM verlauf ORDER BY id DESC LIMIT ?", (anzahl,))
+        notizen = {b["id"]: b["notiz"] for b in self._alle("SELECT id, notiz FROM baustein WHERE notiz<>''")}
+        for z in zeilen:
+            z["notiz"] = " ".join(notizen[b] for b in z["bausteine"] if b in notizen)
+        return zeilen
+
+    def gesagt_seit(self, seit: datetime) -> str:
+        """Alles seither Gesprochene am Stück, um Schlagzeilen nicht zu wiederholen."""
+        return "\n".join(
+            z["text"]
+            for z in self._alle(
+                "SELECT text FROM verlauf WHERE gesprochen=1 AND zeit >= ?", (seit.isoformat(),)
+            )
+        )
 
     def zuletzt_gesprochen(self, anlass_id: str) -> datetime | None:
         z = self._alle(

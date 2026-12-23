@@ -239,6 +239,13 @@ def u_termine(wert: Any, form: str) -> str:
     raise NichtSprechbar(f"Form {form!r} gibt es bei Terminen nicht")
 
 
+def u_meldungen(wert: Any, form: str) -> str:
+    """Schlagzeilen: `eine` die erste, `zwei` die ersten beiden."""
+    if not isinstance(wert, list) or len(wert) < (2 if form == "zwei" else 1):
+        raise NichtSprechbar("zu wenige Meldungen")
+    return f"{wert[0]}. Und: {wert[1]}" if form == "zwei" else str(wert[0])
+
+
 UMWANDLER: dict[str, tuple[Callable[[Any, str], str], tuple[str, ...]]] = {
     "text": (u_text, ("",)),
     "zahl": (u_zahl, ("", "ein", "eine")),
@@ -251,6 +258,7 @@ UMWANDLER: dict[str, tuple[Callable[[Any, str], str], tuple[str, ...]]] = {
     "tageszeit": (u_tageszeit, ("",)),
     "wetter": (u_wetter, ("",)),
     "termine": (u_termine, ("anzahl", "erster", "titel", "liste")),
+    "meldungen": (u_meldungen, ("eine", "zwei")),
 }
 
 
@@ -269,6 +277,7 @@ BEISPIELE: dict[str, Any] = {
         {"titel": "Zahnarzt", "beginn": "2026-01-07T09:30:00", "ganztags": False},
         {"titel": "Einkaufen", "beginn": "2026-01-07T17:00:00", "ganztags": False},
     ],
+    "meldungen": ["Tiergarten zeigt Nachwuchs", "Neue Ausstellung eröffnet"],
 }
 
 

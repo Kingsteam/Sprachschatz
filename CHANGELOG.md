@@ -2,6 +2,17 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.3.0] - 2026-12-23
+
+### Neu
+- Aktion `sprachschatz.fragen`: Die Box im richtigen Raum stellt eine Frage und liefert die Antwort. Schweigen oder Unklares zählt nie als Ja
+- Schlagzeilen aus RSS-Quellen als Wert, mit Sperrwörtern gegen schlechte Nachrichten und ohne Wiederholungen
+- Private Werte: Anlässe und Rollen, bei denen andere zuhören, bekommen sie nie. Kalender sind von selbst privat
+- Anlass am Panel über die Box ausprobieren, Stimmen für Rollen auswählen und anhören
+
+### Geändert
+- Fremdsprachige Sätze brauchen eine deutsche Übersetzung. Sie steht auch in Probe, Verlauf und beim Notsatz
+
 ## [0.2.0] - 2026-12-23
 
 ### Neu

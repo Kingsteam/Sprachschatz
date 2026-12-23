@@ -58,6 +58,28 @@
           "description": "Satellite or speaker. Leave empty to use the one in the right room."
         }
       }
+    },
+    "fragen": {
+      "name": "Ask",
+      "description": "Asks the question of an occasion on a voice satellite and returns the answer. Without a clear answer the result is \"stille\", \"unklar\" or \"keine\".",
+      "fields": {
+        "anlass": {
+          "name": "Occasion",
+          "description": "ID of the occasion."
+        },
+        "werte": {
+          "name": "Values",
+          "description": "Additional values for the placeholders."
+        },
+        "rolle": {
+          "name": "Role",
+          "description": "Force a role. Leave empty to let Sprachschatz decide."
+        },
+        "ziel": {
+          "name": "Target",
+          "description": "Satellite that asks and listens. Leave empty to use the one in the right room."
+        }
+      }
     }
   }
 }

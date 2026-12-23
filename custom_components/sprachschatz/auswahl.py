@@ -22,6 +22,7 @@ class Wert:
     roh: Any
     umwandler: str = "text"
     herkunft: str = "haus"
+    privat: bool = False
 
 
 def zeitwerte(jetzt: datetime) -> dict[str, Wert]:
@@ -141,11 +142,35 @@ def fuelle(text: str, werte: dict[str, Wert]) -> list[dict[str, str]]:
     return stuecke
 
 
+def pruefe_antworten(antworten: Any) -> str | None:
+    """Antworten einer Frage: Liste von {id, saetze}."""
+    if not isinstance(antworten, list):
+        return "Die Antworten haben die falsche Form"
+    kennungen = []
+    for a in antworten:
+        if not isinstance(a, dict) or not re.fullmatch(r"[a-z0-9_]+", str(a.get("id", ""))):
+            return "Jede Antwort braucht einen kurzen Namen aus Kleinbuchstaben"
+        if a["id"] in ("stille", "unklar", "keine"):
+            return f"„{a['id']}“ ist schon vergeben"
+        saetze = a.get("saetze")
+        if not isinstance(saetze, list) or not saetze:
+            return f"Bei der Antwort „{a['id']}“ fehlt, was man dafür sagen kann"
+        for s in saetze:
+            # nur Wörter: Sonderzeichen hätten beim Satzvergleich eine eigene Bedeutung
+            if not isinstance(s, str) or not re.fullmatch(r"[\w]+(?:[ '’-][\w]+)*", s.strip()):
+                return f"„{s}“ geht nicht, bitte nur Wörter ohne Satzzeichen"
+        kennungen.append(a["id"])
+    if len(set(kennungen)) != len(kennungen):
+        return "Zwei Antworten haben denselben Namen"
+    return None
+
+
 @dataclass
 class Teil:
     fach: str
     name: str
     text: str = ""
+    notiz: str = ""
     baustein_id: int | None = None
     stuecke: list[dict[str, str]] = field(default_factory=list)
     grund: str = ""
@@ -216,6 +241,7 @@ def waehle_fach(
         b, stuecke = min(gesperrt, key=lambda g: g[0]["zuletzt"])
     elif pflicht and fach["notsatz"] and not rolle:
         teil.text, teil.grund = fach["notsatz"], "Notsatz"
+        teil.notiz = fach.get("notiz", "")
         teil.stuecke = [{"text": fach["notsatz"]}]
         return teil
     else:
@@ -223,6 +249,7 @@ def waehle_fach(
         return teil
     teil.baustein_id, teil.stuecke = b["id"], stuecke
     teil.text = "".join(s["text"] for s in stuecke)
+    teil.notiz = b.get("notiz", "")
     return teil
 
 

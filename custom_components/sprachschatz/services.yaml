@@ -32,3 +32,22 @@ sprechen:
           filter:
             - domain: assist_satellite
             - domain: media_player
+fragen:
+  fields:
+    anlass:
+      required: true
+      example: kaffee_frage
+      selector:
+        text:
+    werte:
+      example: '{}'
+      selector:
+        object:
+    rolle:
+      selector:
+        text:
+    ziel:
+      selector:
+        entity:
+          filter:
+            - domain: assist_satellite

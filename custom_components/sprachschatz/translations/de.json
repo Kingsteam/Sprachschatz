@@ -58,6 +58,28 @@
           "description": "Box oder Lautsprecher. Leer lassen, dann spricht die Box im richtigen Raum."
         }
       }
+    },
+    "fragen": {
+      "name": "Fragen",
+      "description": "Stellt die Frage zu einem Anlass an einer Box und liefert die Antwort. Ohne klare Antwort kommt „stille“, „unklar“ oder „keine“.",
+      "fields": {
+        "anlass": {
+          "name": "Anlass",
+          "description": "Kennung des Anlasses im Sprachschatz."
+        },
+        "werte": {
+          "name": "Werte",
+          "description": "Zusätzliche Werte für die Platzhalter."
+        },
+        "rolle": {
+          "name": "Rolle",
+          "description": "Rolle erzwingen. Leer lassen, dann entscheidet der Sprachschatz."
+        },
+        "ziel": {
+          "name": "Ziel",
+          "description": "Box, die fragt und zuhört. Leer lassen, dann fragt die Box im richtigen Raum."
+        }
+      }
     }
   }
 }

@@ -1,4 +1,4 @@
-"""Die zwei Aktionen für Automationen: Text liefern und sprechen."""
+"""Die Aktionen für Automationen: Text liefern, sprechen, fragen."""
 
 from __future__ import annotations
 
@@ -40,6 +40,13 @@ def async_dienste_anmelden(hass: HomeAssistant) -> None:
         d = ruf.data
         return await kern().async_sprechen(d["anlass"], d["werte"], d.get("rolle"), d.get("ziel"))
 
+    async def fragen(ruf: ServiceCall) -> dict[str, Any]:
+        d = ruf.data
+        return await kern().async_fragen(d["anlass"], d["werte"], d.get("rolle"), d.get("ziel"))
+
+    hass.services.async_register(
+        DOMAIN, "fragen", fragen, schema=vol.Schema(SPRECHEN), supports_response=SupportsResponse.ONLY
+    )
     hass.services.async_register(
         DOMAIN, "text", text, schema=vol.Schema(TEXT), supports_response=SupportsResponse.ONLY
     )

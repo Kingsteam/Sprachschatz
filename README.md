@@ -17,6 +17,7 @@ Eine Home-Assistant-Integration, mit der das Haus abwechslungsreich spricht: Ans
 | Aktion | Was sie tut |
 |---|---|
 | `sprachschatz.sprechen` | baut die Ansage und spricht sie im richtigen Raum |
+| `sprachschatz.fragen` | stellt eine Frage im richtigen Raum und liefert die Antwort, zum Beispiel `ja`, `nein` oder `stille` |
 | `sprachschatz.text` | liefert nur den Text für die eigene Automation |
 
 ```yaml

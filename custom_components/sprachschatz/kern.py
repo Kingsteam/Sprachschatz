@@ -4,17 +4,36 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta
+import logging
 from random import Random
 from typing import Any
 
+from aiohttp import ClientError
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
+import voluptuous as vol
 
 from .auswahl import PLATZHALTER, Ansage, Wert, baue, trifft_zu, zeitwerte
-from .const import DOMAIN, TERMINE_STUNDEN, VORSCHAU_STUNDEN, WARTEN_BOX_S
+from .const import (
+    DOMAIN,
+    FEED_ALT_STUNDEN,
+    FEED_FRISCH_MIN,
+    FEED_MAX_BYTES,
+    FEED_WARTEN_S,
+    FRAGE_S,
+    MELDUNG_SPERRE_TAGE,
+    MELDUNG_STUNDEN,
+    TERMINE_STUNDEN,
+    VORSCHAU_STUNDEN,
+    WARTEN_BOX_S,
+)
 from .db import Datenbank
+from .nachrichten import gesperrt, lies_feed, sprechbar
+
+_LOGGER = logging.getLogger(__name__)
 
 NASS = {"rainy", "pouring", "lightning-rainy", "snowy-rainy", "hail", "snowy"}
 
@@ -25,6 +44,7 @@ class Kern:
         self.db = db
         self.zufall = Random()
         self._sperren: dict[str, asyncio.Lock] = {}
+        self._feeds: dict[str, tuple[datetime, list[dict[str, Any]]]] = {}
 
     async def lauf(self, funktion, *args: Any) -> Any:
         """Datenbank-Arbeit im Nebenthread."""
@@ -36,13 +56,16 @@ class Kern:
     ) -> dict[str, Wert]:
         """Die verlangten Werte holen (None = alle). `zusatz` geht vor."""
         zusatz = zusatz or {}
-        ergebnis: dict[str, Wert] = {}
-        for d in await self.lauf(self.db.werte):
-            if namen is not None and d["name"] not in namen:
-                continue
-            roh = zusatz[d["name"]] if d["name"] in zusatz else await self._async_roh(d)
-            ergebnis[d["name"]] = Wert(roh, d["umwandler"], d["herkunft"])
-        return ergebnis
+        gefragt = [d for d in await self.lauf(self.db.werte) if namen is None or d["name"] in namen]
+
+        async def hole(d: dict[str, Any]) -> Any:
+            return zusatz[d["name"]] if d["name"] in zusatz else await self._async_roh(d)
+
+        roh = await asyncio.gather(*(hole(d) for d in gefragt))
+        return {
+            d["name"]: Wert(r, d["umwandler"], d["herkunft"], bool(d["privat"]))
+            for d, r in zip(gefragt, roh, strict=True)
+        }
 
     async def _async_roh(self, d: dict[str, Any]) -> Any:
         art, quelle = d["art"], d["quelle"]
@@ -52,6 +75,8 @@ class Kern:
             return await self._async_termine([q.strip() for q in quelle.split(",") if q.strip()])
         if art == "regen":
             return await self._async_regen(quelle)
+        if art == "nachrichten":
+            return await self._async_meldungen([q.strip() for q in quelle.split(",") if q.strip()])
         zustand = self.hass.states.get(quelle)
         if zustand is None or zustand.state == "unavailable":
             return None
@@ -108,6 +133,50 @@ class Kern:
                 return dt_util.as_local(zeit)
         return None
 
+    async def _async_feed(self, adresse: str) -> list[dict[str, Any]]:
+        """Ein Feed mit Zwischenspeicher. Hakt das Internet, springt der letzte Stand ein."""
+        jetzt = dt_util.utcnow()
+        stand = self._feeds.get(adresse)
+        if stand and jetzt - stand[0] < timedelta(minutes=FEED_FRISCH_MIN):
+            return stand[1]
+        try:
+            async with (
+                asyncio.timeout(FEED_WARTEN_S),
+                async_get_clientsession(self.hass).get(adresse) as antwort,
+            ):
+                antwort.raise_for_status()
+                inhalt = bytearray()
+                async for stueck in antwort.content.iter_chunked(65536):
+                    inhalt += stueck
+                    if len(inhalt) > FEED_MAX_BYTES:
+                        raise ValueError("Feed ist zu groß")
+            meldungen = await self.lauf(lies_feed, bytes(inhalt))
+        except (TimeoutError, ClientError, ValueError) as err:
+            _LOGGER.warning(
+                "Nachrichtenquelle %s antwortet nicht richtig: %s", adresse, err or "Zeit abgelaufen"
+            )
+            if stand and jetzt - stand[0] < timedelta(hours=FEED_ALT_STUNDEN):
+                return stand[1]
+            return []
+        self._feeds[adresse] = (jetzt, meldungen)
+        return meldungen
+
+    async def _async_meldungen(self, adressen: list[str]) -> list[str]:
+        """Schlagzeilen von heute, ohne Sperrwörter und ohne schon Gesagtes, neueste zuerst."""
+        jetzt = dt_util.utcnow()
+        sperrwoerter = (await self.lauf(self.db.einstellungen))["sperrwoerter"]
+        gesagt = await self.lauf(self.db.gesagt_seit, dt_util.now() - timedelta(days=MELDUNG_SPERRE_TAGE))
+        alle = [m for feed in await asyncio.gather(*map(self._async_feed, adressen)) for m in feed]
+        alle.sort(key=lambda m: m["zeit"] or jetzt, reverse=True)
+        titel = []
+        for m in alle:
+            if m["zeit"] and jetzt - m["zeit"] > timedelta(hours=MELDUNG_STUNDEN):
+                continue
+            t = sprechbar(m["titel"])
+            if t and t not in titel and t not in gesagt and not gesperrt(f"{t} {m['text']}", sperrwoerter):
+                titel.append(t)
+        return titel
+
     # --- Ansage bauen --------------------------------------------------------
     async def async_baue(
         self,
@@ -147,6 +216,9 @@ class Kern:
 
         if not probe and (grund := await self._async_schweigen(anlass, werte, jetzt, aktiv)):
             return Ansage("", [], grund), anlass, aktiv
+        if anlass["fuer_andere"] or (aktiv and aktiv.get("fuer_andere")):
+            # Hören andere zu, gibt es private Werte schlicht nicht
+            werte = {n: w for n, w in werte.items() if not w.privat}
         ansage = baue(
             anlass["faecher"], bausteine, werte, jetzt, self.zufall, aktiv["id"] if aktiv else "", entwuerfe
         )
@@ -194,6 +266,65 @@ class Kern:
                     ansage = Ansage("", ansage.teile, f"Fehler beim Sprechen: {err}")
             await self._async_merken(ansage, anlass_id, ziel or "")
         return self._antwort(ansage, anlass, aktiv, ziel or "")
+
+    async def async_fragen(
+        self, anlass_id: str, zusatz: dict[str, Any], rolle: str | None, ziel: str | None
+    ) -> dict[str, Any]:
+        """Frage stellen und Antwort abwarten. Schweigen, Unklares und Fehler sind nie ein Ja."""
+        async with self._sperren.setdefault(anlass_id, asyncio.Lock()):
+            ansage, anlass, aktiv = await self.async_baue(anlass_id, zusatz, rolle)
+            einst = await self.lauf(self.db.einstellungen)
+            ziel = ziel or self._box(einst)
+            antwort, satz = "keine", ""
+            if ansage.text and not anlass["antworten"]:
+                ansage = Ansage("", ansage.teile, "zu diesem Anlass gibt es keine Antworten")
+            if ansage.text and not ziel:
+                ansage = Ansage("", ansage.teile, "keine Box eingestellt")
+            if ansage.text and not ziel.startswith("assist_satellite."):
+                ansage = Ansage("", ansage.teile, "fragen kann nur eine Box, die auch zuhört")
+            if ansage.text and not await self._async_warte_auf_box(ziel):
+                ansage = Ansage("", ansage.teile, "Box war besetzt")
+            if ansage.text:
+                try:
+                    antwort, satz = await self._async_frage(ziel, ansage.text, anlass, aktiv, einst)
+                    if antwort == "unklar" and anlass["nachfrage"]:
+                        antwort, satz = await self._async_frage(
+                            ziel, anlass["nachfrage"], anlass, aktiv, einst
+                        )
+                except (HomeAssistantError, ValueError, vol.Invalid) as err:
+                    antwort = "keine"
+                    ansage = Ansage("", ansage.teile, f"Fehler beim Fragen: {err}")
+            await self._async_merken(ansage, anlass_id, ziel)
+        return self._antwort(ansage, anlass, aktiv, ziel) | {"antwort": antwort, "satz": satz}
+
+    async def _async_frage(
+        self,
+        ziel: str,
+        text: str,
+        anlass: dict[str, Any],
+        rolle: dict[str, Any] | None,
+        einst: dict[str, Any],
+    ) -> tuple[str, str]:
+        daten: dict[str, Any] = {"entity_id": ziel, "preannounce": False}
+        if media_id := self._media_id(text, anlass, rolle, einst):
+            daten["question_media_id"] = media_id
+        else:
+            daten["question"] = text
+        daten["answers"] = [{"id": a["id"], "sentences": a["saetze"]} for a in anlass["antworten"]]
+        try:
+            async with asyncio.timeout(FRAGE_S):
+                r = await self.hass.services.async_call(
+                    "assist_satellite", "ask_question", daten, blocking=True, return_response=True
+                )
+        except TimeoutError:
+            return "stille", ""
+        except HomeAssistantError as err:
+            # so meldet Home Assistant, dass niemand etwas gesagt hat
+            if str(err).startswith("No answer"):
+                return "stille", ""
+            raise
+        satz = str((r or {}).get("sentence") or "").strip()
+        return (str((r or {}).get("id") or "unklar") if satz else "stille"), satz
 
     async def _async_merken(self, ansage: Ansage, anlass_id: str, ziel: str) -> None:
         await self.lauf(
@@ -250,6 +381,30 @@ class Kern:
         finally:
             stop()
 
+    @staticmethod
+    def _stimme(
+        anlass: dict[str, Any], rolle: dict[str, Any] | None, einst: dict[str, Any]
+    ) -> tuple[str, str, dict[str, Any], bool]:
+        """Sprachausgabe, Sprache, Optionen, und ob sie vom Haus abweicht. Rolle vor Anlass vor Haus."""
+        von = next((x for x in (rolle, anlass) if x and x.get("tts")), einst)
+        sprache = (rolle or {}).get("sprache") or anlass["sprache"]
+        optionen = {"voice": von["stimme"]} if von.get("stimme") else {}
+        return von.get("tts", ""), sprache, optionen, von is not einst or sprache != "de"
+
+    def _media_id(
+        self, text: str, anlass: dict[str, Any], rolle: dict[str, Any] | None, einst: dict[str, Any]
+    ) -> str:
+        """Ton in eigener Stimme für eine Box, leer = die Box spricht mit ihrer Stimme."""
+        engine, sprache, optionen, eigen = self._stimme(anlass, rolle, einst)
+        if not engine or not eigen:
+            return ""
+        # erst hier laden: tts bringt Zusatzpakete mit, die nicht jeder braucht
+        from homeassistant.components import tts
+
+        return tts.generate_media_source_id(
+            self.hass, text, engine=engine, language=sprache, options=optionen
+        )
+
     async def _async_ausgeben(
         self,
         ziel: str,
@@ -258,20 +413,11 @@ class Kern:
         rolle: dict[str, Any] | None,
         einst: dict[str, Any],
     ) -> None:
-        # Rolle vor Anlass vor Haus
-        stimme_von = next((x for x in (rolle, anlass) if x and x.get("tts")), einst)
-        engine, stimme = stimme_von.get("tts", ""), stimme_von.get("stimme", "")
-        sprache = (rolle or {}).get("sprache") or anlass["sprache"]
-        optionen = {"voice": stimme} if stimme else {}
+        engine, sprache, optionen, _ = self._stimme(anlass, rolle, einst)
         if ziel.startswith("assist_satellite."):
             daten: dict[str, Any] = {"preannounce": False}
-            if engine and (stimme_von is not einst or sprache != "de"):
-                # erst hier laden: tts bringt Zusatzpakete mit, die nicht jeder braucht
-                from homeassistant.components import tts
-
-                daten["media_id"] = tts.generate_media_source_id(
-                    self.hass, text, engine=engine, language=sprache, options=optionen
-                )
+            if media_id := self._media_id(text, anlass, rolle, einst):
+                daten["media_id"] = media_id
             else:
                 daten["message"] = text  # Stimme der Box
             await self.hass.services.async_call(
