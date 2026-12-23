@@ -355,6 +355,8 @@ class Datenbank:
         for r in daten.get("rollen", []):
             if not isinstance(r, dict) or not r.get("id") or not r.get("name"):
                 raise Ungueltig("Jede Rolle braucht id und name")
+            if not isinstance(r.get("sprechweise", ""), str) or len(r.get("sprechweise", "")) > 1500:
+                raise Ungueltig(f"Rolle {r['name']}: Die Sprechweise ist ein Text mit höchstens 1500 Zeichen")
             if r.get("wenn") and (fehler := pruefe_bedingung(r["wenn"])):
                 raise Ungueltig(f"Rolle {r['name']}: {fehler}")
         with self._sperre:

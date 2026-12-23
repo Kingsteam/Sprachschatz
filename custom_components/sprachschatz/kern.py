@@ -389,6 +389,8 @@ class Kern:
         von = next((x for x in (rolle, anlass) if x and x.get("tts")), einst)
         sprache = (rolle or {}).get("sprache") or anlass["sprache"]
         optionen = {"voice": von["stimme"]} if von.get("stimme") else {}
+        if von.get("sprechweise"):
+            optionen["instructions"] = von["sprechweise"]
         return von.get("tts", ""), sprache, optionen, von is not einst or sprache != "de"
 
     def _media_id(
@@ -402,8 +404,19 @@ class Kern:
         from homeassistant.components import tts
 
         return tts.generate_media_source_id(
-            self.hass, text, engine=engine, language=sprache, options=optionen
+            self.hass, text, engine=engine, language=sprache, options=self._passend(engine, optionen)
         )
+
+    def _passend(self, engine: str, optionen: dict[str, Any]) -> dict[str, Any]:
+        """Kennt die Sprachausgabe keine Sprechweise, lieber ohne sie sprechen als gar nicht."""
+        if "instructions" not in optionen:
+            return optionen
+        from homeassistant.components import tts
+
+        instanz = tts.get_engine_instance(self.hass, engine) if tts.DATA_COMPONENT in self.hass.data else None
+        if instanz is None or "instructions" in (instanz.supported_options or []):
+            return optionen
+        return {k: v for k, v in optionen.items() if k != "instructions"}
 
     async def _async_ausgeben(
         self,
@@ -428,7 +441,7 @@ class Kern:
             raise HomeAssistantError("Für Lautsprecher fehlt die Stimme in den Einstellungen")
         daten = {"media_player_entity_id": ziel, "message": text, "language": sprache}
         if optionen:
-            daten["options"] = optionen
+            daten["options"] = self._passend(engine, optionen)
         await self.hass.services.async_call(
             "tts", "speak", daten, target={"entity_id": engine}, blocking=True
         )

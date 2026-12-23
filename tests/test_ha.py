@@ -2,7 +2,9 @@
 
 from datetime import timedelta
 import sqlite3
+from types import SimpleNamespace
 
+from homeassistant.components import tts
 from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
@@ -192,6 +194,25 @@ async def test_rollen_werden_geprueft(hass, kern):
     for falsch in ([{"id": "x"}], ["x"], [{"id": "x", "name": "X", "wenn": {"wert": "a"}}]):
         with pytest.raises(Ungueltig):
             kern.db.einstellen({"rollen": falsch})
+
+
+@pytest.mark.parametrize("kann", [True, False])
+async def test_sprechweise(hass, kern, monkeypatch, kann):
+    sprache = async_mock_service(hass, "tts", "speak")
+    rufe_box = async_mock_service(hass, "assist_satellite", "announce")
+    hass.states.async_set(BOX, "idle")
+    instanz = SimpleNamespace(supported_options=["voice", "instructions"] if kann else None)
+    hass.data[tts.DATA_COMPONENT] = None
+    monkeypatch.setattr(tts, "get_engine_instance", lambda hass, engine: instanz)
+    monkeypatch.setattr(tts, "generate_media_source_id", lambda hass, text, **k: str(k["options"]))
+    kern.db.einstellen({"rollen": [BUTLER | {"sprechweise": "tief"}]})
+    soll = {"voice": "James"} | ({"instructions": "tief"} if kann else {})
+    await rufe(hass, "sprechen", rolle="butler", ziel="media_player.a")
+    await rufe(hass, "sprechen", rolle="butler", ziel=BOX)
+    assert sprache[0].data["options"] == soll and rufe_box[0].data["media_id"] == str(soll)
+    del hass.data[tts.DATA_COMPONENT]
+    with pytest.raises(Ungueltig, match="Sprechweise"):
+        kern.db.einstellen({"rollen": [BUTLER | {"sprechweise": 5}]})
 
 
 async def test_anlass_in_anderer_sprache(hass, kern, monkeypatch):

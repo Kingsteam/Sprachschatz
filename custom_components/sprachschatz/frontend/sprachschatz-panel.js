@@ -297,7 +297,7 @@ class SprachschatzPanel extends HTMLElement {
 
   rolleForm(r) {
     const w = r.wenn || { wert: "", soll: "on" };
-    return `<div class="k rolle" data-id="${esc(r.id)}"><label>Name<input class="rn" value="${esc(r.name)}"></label><label>Sprachausgabe${this.auswahl("", [["", "wie das Haus"], ...this.entitaeten(["tts"])], r.tts || "", 'class="rt"')}</label><label>Stimme<input class="rs" list="stimmen" value="${esc(r.stimme)}" placeholder="antippen, dann erscheint die Liste"></label><label>Aussprache${this.auswahl("", [["", "wie der Anlass"], ["de", "Deutsch"], ["en-GB", "Englisch, britisch"], ["hr-HR", "Kroatisch"]], r.sprache || "", 'class="rl"')}</label><label>Spricht, solange dieser Wert „ja“ ist${this.auswahl("", [["", "nur auf Befehl"], ...this.d.werte.map((x) => [x.name, x.titel || x.name])], w.wert, 'class="rw"')}</label><label class="h"><input type="checkbox" class="ra" ${r.fuer_andere ? "checked" : ""}>Spricht vor Gästen: nichts Privates sagen</label><div class="zeile"><button class="b o" data-a="rolleHoeren">Stimme anhören</button><button class="b o" data-a="rolleWeg">Rolle entfernen</button></div></div>`;
+    return `<div class="k rolle" data-id="${esc(r.id)}"><label>Name<input class="rn" value="${esc(r.name)}"></label><label>Sprachausgabe${this.auswahl("", [["", "wie das Haus"], ...this.entitaeten(["tts"])], r.tts || "", 'class="rt"')}</label><label>Stimme<input class="rs" list="stimmen" value="${esc(r.stimme)}" placeholder="antippen, dann erscheint die Liste"></label><label>Sprechweise (kann nicht jede Sprachausgabe)<textarea class="ri" maxlength="1500" placeholder="zum Beispiel: tief, gemächlich, trockener Humor">${esc(r.sprechweise || "")}</textarea></label><label>Aussprache${this.auswahl("", [["", "wie der Anlass"], ["de", "Deutsch"], ["en-GB", "Englisch, britisch"], ["hr-HR", "Kroatisch"]], r.sprache || "", 'class="rl"')}</label><label>Spricht, solange dieser Wert „ja“ ist${this.auswahl("", [["", "nur auf Befehl"], ...this.d.werte.map((x) => [x.name, x.titel || x.name])], w.wert, 'class="rw"')}</label><label class="h"><input type="checkbox" class="ra" ${r.fuer_andere ? "checked" : ""}>Spricht vor Gästen: nichts Privates sagen</label><div class="zeile"><button class="b o" data-a="rolleHoeren">Stimme anhören</button><button class="b o" data-a="rolleWeg">Rolle entfernen</button></div></div>`;
   }
 
   // --- Vorschau und Ton ---
@@ -329,10 +329,11 @@ class SprachschatzPanel extends HTMLElement {
     const rolle = this.d.einstellungen.rollen.find((x) => x.id === rollenId);
     const e = [rolle, a].find((x) => x?.tts) || this.d.einstellungen;
     if (!e.tts) throw new Error("Wähle zuerst in den Einstellungen eine Sprachausgabe");
-    return this.spiele(e.tts, e.stimme, rolle?.sprache || a?.sprache || "de", t);
+    return this.spiele(e.tts, e.stimme, rolle?.sprache || a?.sprache || "de", t, e.sprechweise);
   }
-  async spiele(engine_id, stimme, language, message) {
-    const r = await this._hass.callApi("POST", "tts_get_url", { engine_id, message, language, options: stimme ? { voice: stimme } : {} });
+  async spiele(engine_id, stimme, language, message, sprechweise) {
+    const options = { ...(stimme && { voice: stimme }), ...(sprechweise && { instructions: sprechweise }) };
+    const r = await this._hass.callApi("POST", "tts_get_url", { engine_id, message, language, options });
     await new Audio(r.path || r.url).play();
   }
   async a_hoerText() { return this.a_hoer({ n: this.fach(this.o.b.fach_id).a.id, r: this.feld("rolle").value, t: this.mitWerten(this.feld("text").value, await this.ws("werte_jetzt")) }); }
@@ -394,7 +395,7 @@ class SprachschatzPanel extends HTMLElement {
   async a_rolleHoeren(_, el) {
     const g = (k) => el.closest(".rolle").querySelector(k).value.trim();
     if (!g(".rt")) throw new Error("Wähle zuerst eine Sprachausgabe");
-    return this.spiele(g(".rt"), g(".rs"), g(".rl") || "de", "Guten Morgen. Darf ich darauf hinweisen, dass der Kaffee bereitsteht?");
+    return this.spiele(g(".rt"), g(".rs"), g(".rl") || "de", "Guten Morgen. Darf ich darauf hinweisen, dass der Kaffee bereitsteht?", g(".ri"));
   }
   a_rolleWeg(_, el) { el.closest(".rolle").remove(); }
   a_bedWeg(_, el) { el.closest(".bed").remove(); }
@@ -454,7 +455,7 @@ class SprachschatzPanel extends HTMLElement {
     }
     const rollen = [...this.shadowRoot.querySelectorAll(".rolle")].map((z) => {
       const g = (k) => z.querySelector(k).value.trim();
-      return { id: z.dataset.id || kennung(g(".rn")), name: g(".rn"), tts: g(".rt"), stimme: g(".rs"), sprache: g(".rl"), fuer_andere: z.querySelector(".ra").checked, wenn: g(".rw") ? { wert: g(".rw"), vergleich: "ist", soll: "on" } : null };
+      return { id: z.dataset.id || kennung(g(".rn")), name: g(".rn"), tts: g(".rt"), stimme: g(".rs"), sprechweise: g(".ri"), sprache: g(".rl"), fuer_andere: z.querySelector(".ra").checked, wenn: g(".rw") ? { wert: g(".rw"), vergleich: "ist", soll: "on" } : null };
     });
     const f = (x) => this.feld(x).value.trim();
     await this.ws("einstellen", { daten: { raum_quelle: f("raum_quelle"), boxen, standard_box: f("standard_box"), tts: f("tts"), stimme: f("stimme"), rollen, sperrwoerter: f("sperrwoerter").split(",").map((w) => w.trim()).filter(Boolean) } });
